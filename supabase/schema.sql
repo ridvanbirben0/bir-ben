@@ -15,3 +15,6 @@ create policy "kendi verimi güncellerim" on public.user_state
   for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "kendi verimi silerim" on public.user_state
   for delete using (auth.uid() = user_id);
+
+-- Yeni Supabase projelerinde tablolar Data API'ye otomatik açılmıyor; yetkiyi elle ver
+grant select, insert, update, delete on public.user_state to authenticated;
