@@ -2,7 +2,7 @@
 import {
   EX, GOALS, LEVEL_NAMES, WARMUP, assessLevel, generateProgram, exName, loadLabel, targetText, applyProgression,
 } from "./fitness.js";
-import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut } from "./cloud.js";
+import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -102,6 +102,7 @@ const fresh = () => ({
   focus: null,
   fitness: { tests: [], program: null, sessions: [], active: null },
   meta: { updatedAt: 0, syncedUser: null },
+  notify: { enabled: false, morning: "08:30", evening: "21:00", morningOn: true, eveningOn: true, ig: { enabled: true, start: "12:00", end: "15:00", limit: 20 }, hookToken: "" },
 });
 function normalize(raw) {
   const f = fresh();
@@ -109,6 +110,8 @@ function normalize(raw) {
   o.stats = Object.assign(fresh().stats, o.stats);
   o.fitness = Object.assign(fresh().fitness, o.fitness);
   o.meta = Object.assign(fresh().meta, o.meta);
+  o.notify = Object.assign(fresh().notify, o.notify);
+  o.notify.ig = Object.assign(fresh().notify.ig, o.notify.ig);
   return o;
 }
 let S;
@@ -641,12 +644,14 @@ function renderMe() {
   <div class="badges">${BADGES.map((b) => `<div class="badge ${S.badges[b.id] ? "got" : "locked"}"><div class="e">${b.e}</div><div class="n">${b.n}</div></div>`).join("")}</div>
   <div class="section-title"><h2>Bulut</h2></div>
   ${cloudCard()}
+  <div class="section-title"><h2>Bildirimler</h2></div>
+  ${notifyCard()}
   <div class="section-title"><h2>Veriler</h2></div>
   <div class="card stack">
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v1.1</p>
+  <p class="tiny muted center mt2">Bir Ben · v1.2</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -658,6 +663,50 @@ function cloudCard() {
   return `<div class="card stack"><div class="row between"><div class="grow"><b>☁️ Bulut kaydı açık</b><div class="small muted">${esc(cloud.user.email)}</div></div><span class="pill ${cloud.error ? "red" : "green"}">${cloud.error ? "Hata" : "Senkron"}</span></div>
     <div class="small muted">Son senkron: ${t}${cloud.error ? `<br><span class="red">${esc(cloud.error)}</span>` : ""}</div>
     <div class="row"><button class="btn ghost grow sm" data-a="cloud-sync">🔄 Şimdi senkronize et</button><button class="btn ghost sm" data-a="cloud-out">Çıkış</button></div></div>`;
+}
+const pushReady = () => S.notify.enabled && typeof Notification !== "undefined" && Notification.permission === "granted";
+function notifyCard() {
+  if (!cloud.user) return `<div class="card small muted">🔔 Bildirimler için önce yukarıdan buluta giriş yap.</div>`;
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  if (!pushReady()) return `<div class="card stack"><div><b>🔔 Bildirimler kapalı</b><div class="small muted">Sabah planı, akşam "serin tehlikede" uyarısı, odak bitişi ve Instagram uyarısı için aç.</div></div>
+    ${standalone ? "" : `<div class="note">Bildirimler sadece <b>ana ekrandaki ikondan</b> açılan uygulamada çalışır (iOS 16.4+).</div>`}
+    <button class="btn cyan block" data-a="push-on">🔔 Bildirimleri aç</button></div>`;
+  const n = S.notify;
+  return `<div class="card stack"><div class="row between"><div class="grow"><b>🔔 Bildirimler açık</b>
+    <div class="small muted">${n.morningOn ? `☀️ ${n.morning}` : ""} ${n.eveningOn ? `· 🌙 ${n.evening}` : ""} ${n.ig.enabled ? `· 📵 Instagram ${n.ig.start}-${n.ig.end}, ${n.ig.limit} dk` : ""}</div></div><span class="pill green">Açık</span></div>
+    <div class="row"><button class="btn ghost grow sm" data-a="notify-open">⚙️ Ayarlar & Instagram</button><button class="btn ghost sm" data-a="push-test">Test</button></div></div>`;
+}
+function notifyForm() {
+  const hookUrl = (e) => `${FN}?a=hook&t=${S.notify.hookToken}&e=${e}`;
+  return `<div class="row between"><h2>🔔 Bildirim ayarları</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <h3 class="mt2">Günlük hatırlatmalar</h3>
+  <label class="f"><span>☀️ Sabah planı</span><div class="row">${inp("morning", "time")}${seg("morningOn", [["1", "Açık"], ["0", "Kapalı"]], F.morningOn)}</div></label>
+  <label class="f"><span>🌙 Akşam kontrolü (görev kaldıysa)</span><div class="row">${inp("evening", "time")}${seg("eveningOn", [["1", "Açık"], ["0", "Kapalı"]], F.eveningOn)}</div></label>
+  <h3 class="mt2">📵 Instagram uyarısı</h3>
+  <p class="small muted">Bu saat aralığında Instagram'ı açıp belirlediğin süre boyunca kapatmazsan bildirim gelir. 10 dk sonra bir kez daha hatırlatır.</p>
+  <label class="f"><span>Uyarı</span>${seg("igOn", [["1", "Açık"], ["0", "Kapalı"]], F.igOn)}</label>
+  <div class="row"><label class="f grow"><span>Başlangıç</span>${inp("igStart", "time")}</label><label class="f grow"><span>Bitiş</span>${inp("igEnd", "time")}</label></div>
+  <label class="f"><span>Kaç dakika sonra uyarsın?</span>${seg("igLimit", [["10", "10 dk"], ["15", "15 dk"], ["20", "20 dk"], ["30", "30 dk"]], F.igLimit)}</label>
+  <button class="btn block mt2" data-a="notify-save">Kaydet</button>
+  <h3 class="mt2">📲 Kestirme kurulumu (bir kez)</h3>
+  <div class="note">iPhone'un Instagram'ı ne zaman açıp kapattığını uygulamaya bildirmesi için <b>Kestirmeler</b> uygulamasında 2 otomasyon kuracaksın:</div>
+  <ol class="small" style="padding-left:18px;line-height:1.6">
+    <li><b>Kestirmeler</b> → alttan <b>Otomasyon</b> → sağ üst <b>＋</b></li>
+    <li><b>Uygulama</b> → <b>Instagram</b>'ı seç → sadece <b>Açıldığında</b> işaretli olsun → <b>Hemen Çalıştır</b> seç → <b>İleri</b></li>
+    <li><b>Yeni Boş Otomasyon</b> → eylem ara: <b>"URL'nin İçeriğini Al"</b> → URL kısmına aşağıdaki <b>AÇILIŞ</b> linkini yapıştır → <b>Bitti</b></li>
+    <li>Aynısını tekrarla, bu sefer sadece <b>Kapandığında</b> işaretli ve <b>KAPANIŞ</b> linkiyle.</li>
+  </ol>
+  <label class="f"><span>AÇILIŞ linki</span><div class="row"><input type="text" readonly value="${esc(hookUrl("open"))}"><button class="btn sm cyan" data-a="copy" data-v="${esc(hookUrl("open"))}">Kopyala</button></div></label>
+  <label class="f"><span>KAPANIŞ linki</span><div class="row"><input type="text" readonly value="${esc(hookUrl("close"))}"><button class="btn sm cyan" data-a="copy" data-v="${esc(hookUrl("close"))}">Kopyala</button></div></label>
+  <p class="tiny muted">Bu linkler sana özel, kimseyle paylaşma. Yenilemek istersen: <a href="#" data-a="hook-new" style="color:var(--cyan)">yeni link üret</a></p>
+  <button class="btn ghost block mt" data-a="push-off">Bildirimleri kapat</button>
+  <div style="height:20px"></div>`;
+}
+const newToken = () => (crypto.randomUUID?.() || uid() + uid() + uid()).replaceAll("-", "");
+function b64ToU8(b64) {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 }
 function cloudForm() {
   return `<h2>☁️ Bulut hesabı</h2>
@@ -739,8 +788,16 @@ const A = {
       <div class="center mt2"><div class="timer-big">${pad(F.min)}:00</div><div class="xp-tag">+${focusXp(+F.min)} XP</div></div>
       <button class="btn block cyan mt2" data-a="focus-start">Başlat</button>`);
   },
-  "focus-start": () => { S.focus = { min: +F.min, endAt: Date.now() + F.min * 60000 }; save(); closeSheet(); render(); },
-  "focus-cancel": () => { if (confirm("Odak oturumunu bırakmak istiyor musun? XP kazanılmaz.")) { S.focus = null; save(); render(); } },
+  "focus-start": () => {
+    S.focus = { min: +F.min, endAt: Date.now() + F.min * 60000 };
+    save(); closeSheet(); render();
+    if (pushReady()) fn("schedule", { at: new Date(S.focus.endAt).toISOString(), tag: "focus", title: "🧠 Odak süresi bitti!", body: `+${focusXp(S.focus.min)} XP seni bekliyor. Uygulamaya girip al.` }).catch(() => {});
+  },
+  "focus-cancel": () => {
+    if (!confirm("Odak oturumunu bırakmak istiyor musun? XP kazanılmaz.")) return;
+    S.focus = null; save(); render();
+    if (pushReady()) fn("cancel", { tag: "focus" }).catch(() => {});
+  },
   "focus-claim": () => {
     const m = S.focus.min;
     S.focus = null;
@@ -863,6 +920,55 @@ const A = {
     save(); closeSheet(); render();
   },
   /* ayarlar & veri */
+  "push-on": async (el) => {
+    if (!cloud.user) return toast("Önce buluta giriş yap");
+    if (typeof Notification === "undefined" || !("PushManager" in window)) return toast("Bildirim desteklenmiyor. Uygulamayı ana ekrandaki ikondan aç (iOS 16.4+).");
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") return toast("İzin verilmedi. iPhone Ayarlar → Bildirimler → Bir Ben'den açabilirsin.");
+    el.disabled = true;
+    try {
+      const { publicKey } = await fn("vapid", null, false);
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(publicKey) });
+      await fn("subscribe", { sub: sub.toJSON() });
+      S.notify.enabled = true;
+      if (!S.notify.hookToken) S.notify.hookToken = newToken();
+      save();
+      toast("🔔 Bildirimler açıldı");
+      render();
+    } catch (e) { toast("⚠️ " + e.message); el.disabled = false; }
+  },
+  "push-test": async (el) => {
+    el.disabled = true;
+    try { const r = await fn("test", {}); toast(r.sent ? "🔔 Test bildirimi gönderildi" : "⚠️ Abonelik bulunamadı, bildirimleri yeniden aç"); if (!r.sent) { S.notify.enabled = false; save(); render(); } }
+    catch (e) { toast("⚠️ " + e.message); }
+    el.disabled = false;
+  },
+  "push-off": async () => {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) { await fn("unsubscribe", { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
+    } catch {}
+    S.notify.enabled = false; save(); closeSheet(); render(); toast("Bildirimler kapatıldı");
+  },
+  "notify-open": () => {
+    const n = S.notify;
+    if (!n.hookToken) { n.hookToken = newToken(); save(); }
+    F = { morning: n.morning, evening: n.evening, morningOn: n.morningOn ? "1" : "0", eveningOn: n.eveningOn ? "1" : "0", igOn: n.ig.enabled ? "1" : "0", igStart: n.ig.start, igEnd: n.ig.end, igLimit: String(n.ig.limit) };
+    openSheet(notifyForm, true);
+  },
+  "notify-save": () => {
+    Object.assign(S.notify, { morning: F.morning || "08:30", evening: F.evening || "21:00", morningOn: F.morningOn === "1", eveningOn: F.eveningOn === "1" });
+    Object.assign(S.notify.ig, { enabled: F.igOn === "1", start: F.igStart || "12:00", end: F.igEnd || "15:00", limit: +F.igLimit || 20 });
+    save(); closeSheet(); render(); toast("Kaydedildi ✓");
+  },
+  "hook-new": () => { if (confirm("Yeni link üretilsin mi? Kestirmelerdeki linkleri de güncellemen gerekir.")) { S.notify.hookToken = newToken(); save(); rerenderSheet(); } },
+  copy: async (el) => {
+    try { await navigator.clipboard.writeText(el.dataset.v); toast("📋 Kopyalandı"); }
+    catch { toast("Kopyalanamadı, metni basılı tutup kopyala"); }
+  },
   "cloud-open": () => { F = { email: "", pw: "" }; openSheet(cloudForm); },
   "cloud-in": async (el) => {
     const email = String(F.email || "").trim(), pw = String(F.pw || "");

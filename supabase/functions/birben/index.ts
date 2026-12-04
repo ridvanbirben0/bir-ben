@@ -1,0 +1,220 @@
+// Bir Ben sunucu fonksiyonu (Supabase Edge Function, adı: birben)
+// Görevleri: bildirim aboneliği, zamanlanmış bildirimler, sabah/akşam hatırlatmaları,
+// Instagram (iOS Kestirmeler) tetikleyicisi. Dakikada bir cron ile "tick" çağrılır.
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { generateVAPIDKeys, sendNotification } from "npm:web-push-neo@0.1.2";
+
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+  auth: { persistSession: false },
+});
+const SUBJECT = "https://ridvanbirben0.github.io/bir-ben/";
+const TZ = "Europe/Istanbul";
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, content-type, x-cron, apikey, x-client-info",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+};
+const json = (o: unknown, status = 200) =>
+  new Response(JSON.stringify(o), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+/* ---------- gizli anahtarlar (ilk çağrıda üretilir, sadece veritabanında durur) ---------- */
+type Secrets = { vapid: { publicKey: string; privateKey: string }; cron: string };
+let SECRETS: Secrets | null = null;
+async function secrets(): Promise<Secrets> {
+  if (SECRETS) return SECRETS;
+  const read = async () => {
+    const { data, error } = await db.from("app_secrets").select("key, value");
+    if (error) throw error;
+    return Object.fromEntries((data || []).map((r) => [r.key, r.value]));
+  };
+  let m = await read();
+  if (!m.vapid || !m.cron) {
+    const rows = [];
+    if (!m.vapid) rows.push({ key: "vapid", value: await generateVAPIDKeys() });
+    if (!m.cron) rows.push({ key: "cron", value: crypto.randomUUID().replaceAll("-", "") });
+    await db.from("app_secrets").upsert(rows, { onConflict: "key", ignoreDuplicates: true });
+    m = await read();
+  }
+  SECRETS = { vapid: m.vapid, cron: m.cron };
+  return SECRETS;
+}
+
+/* ---------- zaman (İstanbul) ---------- */
+function nowTR() {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(new Date()).map((x) => [x.type, x.value]),
+  );
+  return { day: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}`, min: +p.hour * 60 + +p.minute };
+}
+const toMin = (hm: string) => { const [h, m] = String(hm || "0:0").split(":").map(Number); return h * 60 + m; };
+const wday = (k: string) => { const [y, m, d] = k.split("-").map(Number); return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; };
+
+/* ---------- bildirim gönderme ---------- */
+async function sendTo(userId: string, payload: Record<string, unknown>, topic?: string) {
+  const { vapid } = await secrets();
+  const { data: subs } = await db.from("push_subs").select("id, sub").eq("user_id", userId);
+  let sent = 0;
+  for (const s of subs || []) {
+    try {
+      const r = await sendNotification(s.sub, JSON.stringify(payload), {
+        vapidDetails: { subject: SUBJECT, ...vapid }, TTL: 3600, urgency: "high", topic,
+        signal: AbortSignal.timeout(8000),
+      });
+      if (r.statusCode === 404 || r.statusCode === 410) await db.from("push_subs").delete().eq("id", s.id);
+      else if (r.statusCode < 300) sent++;
+      else console.log("push hata", r.statusCode, r.body);
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      if (code === 404 || code === 410) await db.from("push_subs").delete().eq("id", s.id);
+      console.log("push istisna", code, String(e));
+    }
+  }
+  return sent;
+}
+async function once(userId: string, kind: string, day: string) {
+  const { error } = await db.from("notif_log").insert({ user_id: userId, kind, day });
+  return !error; // aynı gün aynı tür zaten gönderildiyse false
+}
+
+/* ---------- kullanıcı & görev hesapları ---------- */
+async function userFromJwt(req: Request) {
+  const jwt = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!jwt) return null;
+  const { data } = await db.auth.getUser(jwt);
+  return data.user;
+}
+type Task = { id: string; title: string; type: string; days?: number[]; date?: string; createdAt: string; deletedAt?: string; doneAt?: string };
+// deno-lint-ignore no-explicit-any
+function todayInfo(st: any, day: string) {
+  const tasks: Task[] = (st.tasks || []).filter((t: Task) => {
+    if (t.deletedAt || t.createdAt > day) return false;
+    if (t.type === "daily") return true;
+    if (t.type === "weekly") return (t.days || []).includes(wday(day));
+    if (t.type === "once") return t.date === day || (t.date < day && !t.doneAt);
+    return false;
+  });
+  const comp = (st.completions || {})[day] || {};
+  const left = tasks.filter((t) => comp[t.id] === undefined);
+  const p = st.fitness?.program;
+  const training = !!p && (p.days || []).includes(wday(day)) && !(st.fitness.sessions || []).some((s: { date: string }) => s.date === day);
+  const workout = training ? p.workouts[p.next % p.workouts.length]?.name : null;
+  const total = tasks.length + (p && (p.days || []).includes(wday(day)) ? 1 : 0);
+  const done = total - left.length - (training ? 1 : 0);
+  return { tasks, left, workout, total, done };
+}
+const NOTIFY_DEFAULTS = { morning: "08:30", evening: "21:00", morningOn: true, eveningOn: true, ig: { enabled: true, start: "12:00", end: "15:00", limit: 20 } };
+// deno-lint-ignore no-explicit-any
+const settingsOf = (st: any) => ({ ...NOTIFY_DEFAULTS, ...(st.notify || {}), ig: { ...NOTIFY_DEFAULTS.ig, ...(st.notify?.ig || {}) } });
+
+/* ---------- dakikalık iş ---------- */
+async function tick() {
+  const now = new Date().toISOString();
+  // 1) zamanı gelen kuyruk bildirimleri
+  const { data: due } = await db.from("push_queue").select("*").eq("sent", false).lte("send_at", now).limit(100);
+  for (const q of due || []) {
+    await db.from("push_queue").update({ sent: true }).eq("id", q.id);
+    await sendTo(q.user_id, { title: q.title, body: q.body, tag: q.tag || undefined, url: "./" }, q.tag || undefined);
+  }
+  // 2) sabah / akşam hatırlatmaları
+  const t = nowTR();
+  const { data: subUsers } = await db.from("push_subs").select("user_id");
+  const ids = [...new Set((subUsers || []).map((r) => r.user_id))];
+  if (!ids.length) return { queue: due?.length || 0 };
+  const { data: states } = await db.from("user_state").select("user_id, data").in("user_id", ids);
+  for (const row of states || []) {
+    const st = row.data, cfg = settingsOf(st);
+    const name = st.profile?.name ? `, ${st.profile.name}` : "";
+    const info = todayInfo(st, t.day);
+    const inWin = (hm: string) => t.min >= toMin(hm) && t.min < toMin(hm) + 30;
+    if (cfg.morningOn && inWin(cfg.morning) && await once(row.user_id, "morning", t.day)) {
+      const parts = [`Bugün ${info.tasks.length} görevin var.`];
+      if (info.workout) parts.push(`🏋️ Antrenman günü: ${info.workout}.`);
+      parts.push("Hadi ilkini şimdi bitir!");
+      await sendTo(row.user_id, { title: `☀️ Günaydın${name}!`, body: parts.join(" "), tag: "morning" }, "morning");
+    }
+    if (cfg.eveningOn && inWin(cfg.evening) && info.total > 0 && await once(row.user_id, "evening", t.day)) {
+      const leftCount = info.total - info.done;
+      if (leftCount > 0) {
+        const need = Math.max(0, Math.ceil(info.total * 0.6) - info.done);
+        const names = [...(info.workout ? ["Antrenman"] : []), ...info.left.map((x) => x.title)].slice(0, 3).join(", ");
+        await sendTo(row.user_id, {
+          title: need > 0 ? `🔥 Serin tehlikede! ${need} görev daha` : `⏳ ${leftCount} görevin kaldı`,
+          body: `${names}${leftCount > 3 ? "…" : ""}${need > 0 ? " — seriyi korumak için bitir." : " — kusursuz gün hâlâ mümkün!"}`,
+          tag: "evening",
+        }, "evening");
+      }
+    }
+  }
+  return { queue: due?.length || 0, users: ids.length };
+}
+
+/* ---------- Instagram tetikleyicisi (iOS Kestirmeler) ---------- */
+async function hook(token: string, event: string) {
+  if (!token || token.length < 16) return json({ ok: false, error: "token" }, 400);
+  const { data: row } = await db.from("user_state").select("user_id, data").eq("data->notify->>hookToken", token).maybeSingle();
+  if (!row) return json({ ok: false, error: "token bulunamadı" }, 404);
+  const cfg = settingsOf(row.data).ig;
+  await db.from("push_queue").delete().eq("user_id", row.user_id).eq("tag", "ig").eq("sent", false);
+  if (event === "close") return json({ ok: true, cleared: true });
+  const t = nowTR();
+  const s = toMin(cfg.start), e = toMin(cfg.end);
+  const inWindow = s <= e ? t.min >= s && t.min < e : t.min >= s || t.min < e;
+  if (!cfg.enabled || !inWindow) return json({ ok: true, skipped: true });
+  const lim = Math.max(1, +cfg.limit || 20);
+  const at = (m: number) => new Date(Date.now() + m * 60000).toISOString();
+  await db.from("push_queue").insert([
+    { user_id: row.user_id, send_at: at(lim), tag: "ig", title: `📵 ${lim} dakikadır Instagram'dasın`, body: "Kapat ve bir görevi bitir. Hedeflerin beklemez." },
+    { user_id: row.user_id, send_at: at(lim + 10), tag: "ig", title: `⚠️ ${lim + 10} dakika oldu`, body: "Şimdi bırakırsan hâlâ günü kurtarırsın. Bir Ben'i aç." },
+  ]);
+  return json({ ok: true, armed: lim });
+}
+
+/* ---------- yönlendirme ---------- */
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  const url = new URL(req.url);
+  const a = url.searchParams.get("a");
+  try {
+    if (a === "vapid") return json({ publicKey: (await secrets()).vapid.publicKey });
+    if (a === "hook") return await hook(url.searchParams.get("t") || "", url.searchParams.get("e") || "open");
+    if (a === "tick") {
+      const s = await secrets();
+      if (req.headers.get("x-cron") !== s.cron) return json({ error: "yetkisiz" }, 401);
+      return json(await tick());
+    }
+    // bundan sonrası giriş yapmış kullanıcı ister
+    const user = await userFromJwt(req);
+    if (!user) return json({ error: "giriş gerekli" }, 401);
+    const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+    if (a === "subscribe") {
+      if (!body.sub?.endpoint) return json({ error: "abonelik yok" }, 400);
+      await db.from("push_subs").upsert({ user_id: user.id, endpoint: body.sub.endpoint, sub: body.sub }, { onConflict: "endpoint" });
+      return json({ ok: true });
+    }
+    if (a === "unsubscribe") {
+      await db.from("push_subs").delete().eq("user_id", user.id).eq("endpoint", body.endpoint || "");
+      return json({ ok: true });
+    }
+    if (a === "test") {
+      const n = await sendTo(user.id, { title: "🔔 Bir Ben", body: "Bildirimler çalışıyor! Level atlamaya devam 💪", tag: "test" }, "test");
+      return json({ ok: n > 0, sent: n });
+    }
+    if (a === "schedule") {
+      const at = new Date(body.at);
+      if (isNaN(+at)) return json({ error: "tarih" }, 400);
+      if (body.tag) await db.from("push_queue").delete().eq("user_id", user.id).eq("tag", body.tag).eq("sent", false);
+      await db.from("push_queue").insert({ user_id: user.id, send_at: at.toISOString(), title: String(body.title || "Bir Ben").slice(0, 120), body: String(body.body || "").slice(0, 300), tag: body.tag || null });
+      return json({ ok: true });
+    }
+    if (a === "cancel") {
+      await db.from("push_queue").delete().eq("user_id", user.id).eq("tag", body.tag || "").eq("sent", false);
+      return json({ ok: true });
+    }
+    return json({ error: "bilinmeyen işlem" }, 404);
+  } catch (e) {
+    console.error(e);
+    return json({ error: String((e as Error).message || e) }, 500);
+  }
+});

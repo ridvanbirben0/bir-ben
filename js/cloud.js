@@ -8,6 +8,24 @@ export const sb = window.supabase
     })
   : null;
 
+export const FN = SB_URL + "/functions/v1/birben";
+export async function fn(a, body = null, needAuth = true) {
+  const headers = { "Content-Type": "application/json" };
+  if (needAuth) {
+    const { data } = await sb.auth.getSession();
+    const tok = data.session?.access_token;
+    if (!tok) throw new Error("Önce buluta giriş yap");
+    headers.Authorization = "Bearer " + tok;
+  }
+  let r;
+  try {
+    r = await fetch(`${FN}?a=${a}`, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined });
+  } catch { throw new Error("Sunucuya ulaşılamadı (fonksiyon kurulu mu?)"); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || j.msg || "Sunucu hatası " + r.status);
+  return j;
+}
+
 export const cloud = { user: null, busy: false, lastSync: 0, error: "", ready: false };
 let H = null; // { get, apply, onChange }
 let timer = null;
