@@ -2,6 +2,7 @@
 import {
   EX, GOALS, LEVEL_NAMES, WARMUP, assessLevel, generateProgram, exName, loadLabel, targetText, applyProgression,
 } from "./fitness.js";
+import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -100,12 +101,30 @@ const fresh = () => ({
   levelLog: [],
   focus: null,
   fitness: { tests: [], program: null, sessions: [], active: null },
+  meta: { updatedAt: 0, syncedUser: null },
 });
+function normalize(raw) {
+  const f = fresh();
+  const o = Object.assign(f, raw || {});
+  o.stats = Object.assign(fresh().stats, o.stats);
+  o.fitness = Object.assign(fresh().fitness, o.fitness);
+  o.meta = Object.assign(fresh().meta, o.meta);
+  return o;
+}
 let S;
-try { S = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY) || "null") || {}); } catch { S = fresh(); }
-S.stats = Object.assign(fresh().stats, S.stats);
-S.fitness = Object.assign(fresh().fitness, S.fitness);
-const save = () => { _streak = null; localStorage.setItem(KEY, JSON.stringify(S)); };
+try { S = normalize(JSON.parse(localStorage.getItem(KEY) || "null")); } catch { S = fresh(); }
+const saveLocal = () => { _streak = null; localStorage.setItem(KEY, JSON.stringify(S)); };
+const save = () => { S.meta.updatedAt = Date.now(); saveLocal(); schedulePush(); };
+function applyRemote(data, userId) {
+  const active = S.fitness.active;
+  S = normalize(data);
+  if (!S.fitness.active && active) S.fitness.active = active;
+  S.meta.syncedUser = userId;
+  saveLocal();
+  if (!S.onboarded) return render();
+  render();
+  if (!sheetFn) toast("☁️ Veriler buluttan yüklendi");
+}
 let _streak = null;
 navigator.storage?.persist?.();
 
@@ -329,7 +348,8 @@ function renderOnboarding() {
     <h1 class="center">Bir Ben</h1>
     <p class="center muted">Her gün biraz daha güçlü bir sen.<br>Görevleri tamamla, XP kazan, level atla.</p>
     <label class="f"><span>Sana nasıl hitap edeyim?</span>${inp("name", "text", "Adın", 'autocomplete="given-name"')}</label>
-    <button class="btn block mt2" data-a="onb-next">Başlayalım ⚡</button></div>`;
+    <button class="btn block mt2" data-a="onb-next">Başlayalım ⚡</button>
+    ${sb ? `<button class="btn ghost block mt" data-a="cloud-open">☁️ Zaten hesabım var, verilerimi getir</button>` : ""}</div>`;
   if (st === 1) {
     F.starters ||= [0, 1, 2, 5];
     return `<div class="onb">${dots}
@@ -619,13 +639,32 @@ function renderMe() {
   }).join("")}</div></div>
   <div class="section-title"><h2>Rozetler</h2><span class="small muted">${Object.keys(S.badges).length}/${BADGES.length}</span></div>
   <div class="badges">${BADGES.map((b) => `<div class="badge ${S.badges[b.id] ? "got" : "locked"}"><div class="e">${b.e}</div><div class="n">${b.n}</div></div>`).join("")}</div>
+  <div class="section-title"><h2>Bulut</h2></div>
+  ${cloudCard()}
   <div class="section-title"><h2>Veriler</h2></div>
   <div class="card stack">
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v1</p>
+  <p class="tiny muted center mt2">Bir Ben · v1.1</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
+}
+function cloudCard() {
+  if (!sb) return `<div class="card small muted">Bulut kütüphanesi yüklenemedi. İnternet bağlantını kontrol edip uygulamayı yeniden aç.</div>`;
+  if (!cloud.ready) return `<div class="card small muted">Bulut kontrol ediliyor…</div>`;
+  if (!cloud.user) return `<div class="card stack"><div><b>☁️ Bulut kaydı kapalı</b><div class="small muted">Giriş yaparsan her değişiklik otomatik olarak buluta kaydedilir. Telefon değişse de verilerin kaybolmaz.</div></div>
+    <button class="btn cyan block" data-a="cloud-open">Giriş yap / Hesap oluştur</button></div>`;
+  const t = cloud.lastSync ? new Date(cloud.lastSync).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : "—";
+  return `<div class="card stack"><div class="row between"><div class="grow"><b>☁️ Bulut kaydı açık</b><div class="small muted">${esc(cloud.user.email)}</div></div><span class="pill ${cloud.error ? "red" : "green"}">${cloud.error ? "Hata" : "Senkron"}</span></div>
+    <div class="small muted">Son senkron: ${t}${cloud.error ? `<br><span class="red">${esc(cloud.error)}</span>` : ""}</div>
+    <div class="row"><button class="btn ghost grow sm" data-a="cloud-sync">🔄 Şimdi senkronize et</button><button class="btn ghost sm" data-a="cloud-out">Çıkış</button></div></div>`;
+}
+function cloudForm() {
+  return `<h2>☁️ Bulut hesabı</h2>
+  <p class="small muted">Tek bir hesap yeter. İlk sefer "Hesap oluştur", sonraki cihazlarda "Giriş yap".</p>
+  <label class="f"><span>E-posta</span>${inp("email", "email", "ornek@mail.com", 'autocomplete="email" autocapitalize="off"')}</label>
+  <label class="f"><span>Şifre (en az 6 karakter)</span>${inp("pw", "password", "", 'autocomplete="current-password"')}</label>
+  <div class="row mt2"><button class="btn cyan grow" data-a="cloud-in">Giriş yap</button><button class="btn ghost grow" data-a="cloud-up">Hesap oluştur</button></div>`;
 }
 function settingsForm() {
   return `<h2>Ayarlar</h2>
@@ -824,6 +863,27 @@ const A = {
     save(); closeSheet(); render();
   },
   /* ayarlar & veri */
+  "cloud-open": () => { F = { email: "", pw: "" }; openSheet(cloudForm); },
+  "cloud-in": async (el) => {
+    const email = String(F.email || "").trim(), pw = String(F.pw || "");
+    if (!email || !pw) return toast("E-posta ve şifre yaz");
+    el.disabled = true;
+    try { await signIn(email, pw); closeSheet(); toast("☁️ Giriş yapıldı"); render(); }
+    catch (e) { toast(e.message); el.disabled = false; }
+  },
+  "cloud-up": async (el) => {
+    const email = String(F.email || "").trim(), pw = String(F.pw || "");
+    if (!email || pw.length < 6) return toast("E-posta ve en az 6 karakterlik şifre yaz");
+    el.disabled = true;
+    try {
+      const ok = await signUp(email, pw);
+      closeSheet();
+      toast(ok ? "☁️ Hesap oluşturuldu, bulut kaydı açık" : "📧 E-postana gelen onay linkine tıkla, sonra giriş yap");
+      render();
+    } catch (e) { toast(e.message); el.disabled = false; }
+  },
+  "cloud-sync": () => { pull().then(() => toast(cloud.error ? "⚠️ " + cloud.error : "☁️ Senkronize edildi")); },
+  "cloud-out": async () => { if (confirm("Buluttan çıkış yapılsın mı? Veriler bu telefonda kalır.")) { await signOut(); render(); } },
   settings: () => { F = { name: S.profile.name }; openSheet(settingsForm); },
   "save-settings": () => { S.profile.name = String(F.name || "").trim() || S.profile.name; save(); closeSheet(); render(); },
   reset: () => {
@@ -936,6 +996,7 @@ setInterval(() => {
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !sheetFn) render(); });
 
 /* ---------------- Başlat ---------------- */
+initCloud({ get: () => S, apply: applyRemote, onChange: () => { if (UI.tab === "me" && !sheetFn) render(); } });
 if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
 render();
 if (S.fitness.active) openSheet(sessionView, true);

@@ -1,11 +1,13 @@
 // Bir Ben service worker: önce ağ, çevrimdışıyken önbellek.
-const CACHE = "birben-v1";
+const CACHE = "birben-v2";
 const SHELL = [
   "./",
   "./index.html",
   "./css/style.css",
   "./js/app.js",
   "./js/fitness.js",
+  "./js/cloud.js",
+  "./js/vendor/supabase.js",
   "./manifest.webmanifest",
   "./icons/apple-touch-icon.png",
   "./icons/icon-192.png",
