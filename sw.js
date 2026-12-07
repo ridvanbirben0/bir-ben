@@ -1,5 +1,5 @@
 // Bir Ben service worker: önce ağ, çevrimdışıyken önbellek.
-const CACHE = "birben-v3";
+const CACHE = "birben-v4";
 const SHELL = [
   "./",
   "./index.html",
@@ -7,6 +7,13 @@ const SHELL = [
   "./js/app.js",
   "./js/fitness.js",
   "./js/cloud.js",
+  "./js/theme.js",
+  "./js/avatar.js",
+  "./fonts/pixelify-sans-latin-500-normal.woff2",
+  "./fonts/pixelify-sans-latin-700-normal.woff2",
+  "./fonts/pixelify-sans-latin-ext-700-normal.woff2",
+  "./fonts/ibm-plex-sans-latin-400-normal.woff2",
+  "./fonts/ibm-plex-sans-latin-600-normal.woff2",
   "./js/vendor/supabase.js",
   "./manifest.webmanifest",
   "./icons/apple-touch-icon.png",

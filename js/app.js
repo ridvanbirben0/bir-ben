@@ -2,6 +2,8 @@
 import {
   EX, GOALS, LEVEL_NAMES, WARMUP, assessLevel, generateProgram, exName, loadLabel, targetText, applyProgression,
 } from "./fitness.js";
+import { PAL, applyTheme, currentTheme, greeting, sunText, DEFAULT_PLACE } from "./theme.js";
+import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, DEFAULT_AVATAR } from "./avatar.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -102,6 +104,8 @@ const fresh = () => ({
   focus: null,
   fitness: { tests: [], program: null, sessions: [], active: null },
   meta: { updatedAt: 0, syncedUser: null },
+  prefs: { theme: "auto", lat: DEFAULT_PLACE.lat, lon: DEFAULT_PLACE.lon, place: DEFAULT_PLACE.place },
+  avatar: { ...DEFAULT_AVATAR },
   notify: { enabled: false, morning: "08:30", evening: "21:00", morningOn: true, eveningOn: true, ig: { enabled: true, start: "12:00", end: "15:00", limit: 20 }, hookToken: "" },
 });
 function normalize(raw) {
@@ -111,6 +115,8 @@ function normalize(raw) {
   o.fitness = Object.assign(fresh().fitness, o.fitness);
   o.meta = Object.assign(fresh().meta, o.meta);
   o.notify = Object.assign(fresh().notify, o.notify);
+  o.prefs = Object.assign(fresh().prefs, o.prefs);
+  o.avatar = Object.assign({ ...DEFAULT_AVATAR }, o.avatar);
   o.notify.ig = Object.assign(fresh().notify.ig, o.notify.ig);
   return o;
 }
@@ -268,7 +274,8 @@ function confetti() {
   const c = $("#confetti"), ctx = c.getContext("2d");
   c.width = innerWidth * devicePixelRatio; c.height = innerHeight * devicePixelRatio;
   ctx.scale(devicePixelRatio, devicePixelRatio);
-  const colors = ["#8b5cf6", "#22d3ee", "#fbbf24", "#34d399", "#f472b6"];
+  const P = PAL[currentTheme()];
+  const colors = [P.acc, P.ok, P.info, P.gold, P.warn];
   const ps = Array.from({ length: 120 }, () => ({
     x: innerWidth / 2, y: innerHeight * 0.35,
     vx: (Math.random() - 0.5) * 14, vy: -Math.random() * 14 - 4,
@@ -292,7 +299,7 @@ function showLevelUp(l) {
   el.className = "levelup";
   el.dataset.a = "close-lvl";
   el.innerHTML = `<div class="box">
-    <div class="muted" style="font-weight:800;letter-spacing:.2em">LEVEL ATLADIN</div>
+    <div class="label">Level atladın</div>
     <div class="big">${l}</div>
     <div class="title-badge mt">${titleOf(l)}</div>
     ${unlocked.length ? `<div class="mt gold" style="font-weight:800">🎁 Açılan ödül: ${unlocked.map((r) => esc(r.title)).join(", ")}</div>` : ""}
@@ -332,35 +339,82 @@ function ring(pct, size = 92) {
 }
 
 /* ================= EKRANLAR ================= */
+const xpBlocks = (pct, n = 10, cls = "") => `<div class="xpblocks ${cls}">${Array.from({ length: n }, (_, i) => `<i class="${i < Math.round((pct / 100) * n) ? "on" : ""}"></i>`).join("")}</div>`;
+function roomHtml({ editable = false } = {}) {
+  const P = PAL[currentTheme()];
+  const dark = currentTheme() === "dark";
+  const lvl = levelInfo(S.xp).level;
+  const h = new Date().getHours();
+  const st = streakInfo();
+  const sleepy = h >= 23 || h < 6;
+  const k = dkey(), ds = dayStat(k);
+  const happy = ds.s > 0 && ds.d === ds.s;
+  const athletic = (S.stats.workouts || 0) >= 12;
+  const sky = dark
+    ? `<rect x="1" y="1" width="12" height="12" fill="${P.win}"/><rect x="3" y="3" width="1" height="1" fill="${P.star}"/><rect x="9" y="4" width="1" height="1" fill="${P.star}"/><rect x="5" y="8" width="1" height="1" fill="${P.star}"/><rect x="9" y="8" width="2" height="2" fill="${P.star}"/><rect x="10" y="8" width="1" height="1" fill="${P.win}"/>`
+    : `<rect x="1" y="1" width="12" height="12" fill="${P.sky}"/><rect x="8" y="2" width="3" height="3" fill="${P.star}"/><rect x="2" y="9" width="4" height="1" fill="#fbf6ea"/><rect x="3" y="8" width="2" height="1" fill="#fbf6ea"/>`;
+  const win = `<svg class="px" width="78" height="78" viewBox="0 0 14 14" shape-rendering="crispEdges" aria-hidden="true"><rect width="14" height="14" fill="${P.frame}"/>${sky}<rect x="6.5" y="1" width="1" height="12" fill="${P.frame}"/><rect x="1" y="6.5" width="12" height="1" fill="${P.frame}"/></svg>`;
+  const wilted = st.total === 0 && S.stats.tasksDone > 0;
+  const plant = lvl >= 5 ? pixSVG(PLANT, { L: wilted ? P.muted : P.ok, K: P.acc }, 6) : lvl >= 3 ? pixSVG(SPROUT, { L: P.ok, K: P.acc }, 6) : "";
+  return `<div class="room">
+    <div class="wall" style="background:${P.wall}"></div><div class="floor" style="background:${P.floor}"></div>
+    <div class="window">${win}</div>
+    <div class="char">${avatarSVG(S.avatar, 6, { sleepy, happy, athletic })}</div>
+    ${plant ? `<div class="plant">${plant}</div>` : ""}
+    ${editable ? `<button class="icon-btn edit" data-a="avatar-open" aria-label="Karakteri düzenle">✎</button>` : ""}
+  </div>`;
+}
 function render() {
   const app = $("#app");
   const tb = $("#tabbar");
   if (!S.onboarded) { tb.classList.add("hidden"); app.innerHTML = renderOnboarding(); return; }
   tb.classList.remove("hidden");
-  tb.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.tab === UI.tab));
+  const tabOf = UI.tab === "rewards" ? "me" : UI.tab;
+  tb.querySelectorAll("button[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabOf));
   const map = { today: renderToday, tasks: renderTasks, fit: renderFit, rewards: renderRewards, me: renderMe };
   app.innerHTML = map[UI.tab]();
+}
+
+/* ---------- Karakter oluşturucu ---------- */
+function avatarEditor() {
+  const a = S.avatar;
+  const sw = (key, list) => `<div class="swatches">${list.map((c, i) => `<button data-a="av" data-k="${key}" data-v="${i}" class="${a[key] === i ? "on" : ""}" style="background:${c}" aria-label="${key} ${i + 1}"></button>`).join("")}</div>`;
+  const opts = (key, obj) => `<div class="seg grid4">${Object.entries(obj).map(([v, o]) => `<button data-a="av" data-k="${key}" data-v="${v}" class="${a[key] === v ? "on" : ""}">${o.label}</button>`).join("")}</div>`;
+  return `<div class="av-stage mt">${avatarSVG(a, 7, { happy: true })}</div>
+  <div class="av-row"><span class="label">Ten</span>${sw("skin", SKINS)}</div>
+  <div class="av-row"><span class="label">Saç</span>${opts("hair", HAIR_STYLES)}</div>
+  <div class="av-row"><span class="label">Saç rengi</span>${sw("hairColor", HAIR_COLORS)}</div>
+  <div class="av-row"><span class="label">Sakal</span>${opts("beard", BEARDS)}</div>
+  <div class="av-row"><span class="label">Gözlük</span><div class="seg"><button data-a="av" data-k="glasses" data-v="0" class="${a.glasses ? "" : "on"}">Yok</button><button data-a="av" data-k="glasses" data-v="1" class="${a.glasses ? "on" : ""}">Var</button></div></div>
+  <div class="av-row"><span class="label">Üst</span>${sw("shirt", SHIRTS)}</div>
+  <div class="av-row"><span class="label">Alt</span>${sw("pants", PANTS)}</div>
+  <div class="av-row"><span class="label">Ayakkabı</span>${sw("shoes", SHOES)}</div>`;
 }
 
 /* ---------- Karşılama ---------- */
 function renderOnboarding() {
   const st = UI.onbStep;
-  const dots = `<div class="steps">${[0, 1, 2].map((i) => `<i class="${i <= st ? "on" : ""}"></i>`).join("")}</div>`;
+  const dots = `<div class="steps">${[0, 1, 2, 3].map((i) => `<i class="${i <= st ? "on" : ""}"></i>`).join("")}</div>`;
   if (st === 0) return `<div class="onb">${dots}
-    <img class="logo" src="icons/icon-192.png" alt="">
+    <div style="display:flex;justify-content:center;margin-bottom:14px">${avatarSVG(S.avatar, 6, { happy: true })}</div>
     <h1 class="center">Bir Ben</h1>
     <p class="center muted">Her gün biraz daha güçlü bir sen.<br>Görevleri tamamla, XP kazan, level atla.</p>
     <label class="f"><span>Sana nasıl hitap edeyim?</span>${inp("name", "text", "Adın", 'autocomplete="given-name"')}</label>
     <button class="btn block mt2" data-a="onb-next">Başlayalım ⚡</button>
     ${sb ? `<button class="btn ghost block mt" data-a="cloud-open">☁️ Zaten hesabım var, verilerimi getir</button>` : ""}</div>`;
-  if (st === 1) {
+  if (st === 1) return `<div class="onb" style="justify-content:flex-start">${dots}
+    <h2>Karakterini oluştur</h2>
+    <p class="muted small">Sana benzesin. Sen geliştikçe o da gelişecek; sonra istediğin zaman değiştirebilirsin.</p>
+    ${avatarEditor()}
+    <button class="btn block mt2" data-a="onb-next">Devam</button></div>`;
+  if (st === 2) {
     F.starters ||= [0, 1, 2, 5];
     return `<div class="onb">${dots}
     <h2>İlk görevlerini seç</h2>
     <p class="muted small">Bunlar her gün tekrarlanır. Sonra istediğin gibi düzenleyebilir, yenilerini ekleyebilirsin.</p>
     <div class="mt">${STARTERS.map((t, i) => `<div class="starter ${F.starters.includes(i) ? "on" : ""}" data-a="starter" data-i="${i}">
       <span style="font-size:22px">${t.icon}</span><div class="grow"><b>${esc(t.title)}</b><div class="tiny muted">${CATS[t.cat].label} · ${DIFFS[t.diff].label} · ${DIFFS[t.diff].xp} XP</div></div>
-      <div class="check" style="${F.starters.includes(i) ? "background:var(--purple);border-color:var(--purple);color:#fff" : ""}">${F.starters.includes(i) ? "✓" : ""}</div></div>`).join("")}</div>
+      <div class="check">${F.starters.includes(i) ? "✓" : ""}</div></div>`).join("")}</div>
     <button class="btn block mt2" data-a="onb-next">Devam</button></div>`;
   }
   return `<div class="onb">${dots}
@@ -386,57 +440,54 @@ function renderToday() {
   const hour = new Date().getHours();
   const doneCount = ds.d, left = ds.s - ds.d;
   const quote = QUOTES[(parseKey(k) - new Date(parseKey(k).getFullYear(), 0, 0)) / 864e5 % QUOTES.length | 0];
-  const greet = hour < 6 ? "İyi geceler" : hour < 12 ? "Günaydın" : hour < 18 ? "İyi günler" : "İyi akşamlar";
+  const greet = greeting();
   const sorted = [...tasks].sort((a, b) => (comp[a.id] !== undefined) - (comp[b.id] !== undefined));
 
   let workoutCard = "";
   const p = S.fitness.program;
   if (S.fitness.active) {
-    workoutCard = `<div class="card workout-hero mt"><div class="row between"><div><div class="tiny muted" style="font-weight:800">DEVAM EDEN ANTRENMAN</div><h3>${esc(p?.workouts.find((w) => w.id === S.fitness.active.workoutId)?.name || "Antrenman")}</h3></div><button class="btn sm" data-a="open-session">Devam ▶</button></div></div>`;
+    workoutCard = `<div class="card workout-hero mt"><div class="row between"><div><div class="label">Devam eden antrenman</div><h3>${esc(p?.workouts.find((w) => w.id === S.fitness.active.workoutId)?.name || "Antrenman")}</h3></div><button class="btn sm" data-a="open-session">Devam ▶</button></div></div>`;
   } else if (isTrainingDay(k)) {
     const s = sessionOn(k);
     const w = p.workouts[p.next % p.workouts.length];
     workoutCard = s
       ? `<div class="quest done mt"><div class="ic">🏋️</div><div class="grow"><div class="t">Antrenman: ${esc(s.name)}</div><div class="meta"><span>${s.sets} set · ${Math.round(s.dur / 60)} dk</span></div></div><div class="check">✓</div></div>`
-      : `<div class="card workout-hero mt"><div class="row between"><div class="grow"><div class="tiny" style="font-weight:800;color:var(--orange)">BUGÜN ANTRENMAN GÜNÜ</div><h3>${esc(w.name)}</h3><div class="small muted">${w.exercises.length} hareket · ~${w.exercises.length * 8} dk · <span class="xp-tag">50+ XP</span></div></div><button class="btn sm gold" data-a="start-workout">Başla</button></div></div>`;
+      : `<div class="card workout-hero mt"><div class="row between"><div class="grow"><div class="label" style="color:var(--acc)">Bugün antrenman günü</div><h3>${esc(w.name)}</h3><div class="small muted">${w.exercises.length} hareket · ~${w.exercises.length * 8} dk · <span class="xp-tag">50+ XP</span></div></div><button class="btn sm gold" data-a="start-workout">Başla</button></div></div>`;
   }
 
   let focusCard = "";
   if (S.focus) {
     const doneF = Date.now() >= S.focus.endAt;
-    focusCard = `<div class="card cyan-glow mt"><div class="row between"><div><div class="tiny cyan" style="font-weight:800">🧠 ODAK MODU · ${S.focus.min} DK</div>
-      <div style="font-size:30px;font-weight:900;font-variant-numeric:tabular-nums" ${doneF ? "" : `data-end="${S.focus.endAt}" data-kind="focus"`}>${doneF ? "Bitti! 🎉" : mmss(S.focus.endAt - Date.now())}</div></div>
+    focusCard = `<div class="card cyan-glow mt"><div class="row between"><div><div class="label" style="color:var(--info)">Odak modu · ${S.focus.min} dk</div>
+      <div class="px-font" style="font-size:32px;font-weight:700;font-variant-numeric:tabular-nums" ${doneF ? "" : `data-end="${S.focus.endAt}" data-kind="focus"`}>${doneF ? "Bitti! 🎉" : mmss(S.focus.endAt - Date.now())}</div></div>
       ${doneF ? `<button class="btn sm cyan" data-a="focus-claim">+${focusXp(S.focus.min)} XP al</button>` : `<button class="btn sm ghost" data-a="focus-cancel">Bırak</button>`}</div></div>`;
   }
 
   const nudge = hour >= 20 && left > 0 && ds.s > 0
-    ? `<div class="card mt" style="border-color:rgba(251,146,60,.5)"><b>⏳ Günün bitmesine az kaldı</b><div class="small muted">${left} görevin kaldı. ${st.todayOk ? "Seri güvende, ama kusursuz gün hâlâ mümkün." : `Seriyi korumak için %60'a ulaşman lazım (${Math.ceil(ds.s * 0.6) - ds.d} görev daha).`}</div></div>`
+    ? `<div class="card mt" style="border-color:var(--warn)"><b class="px-font">Günün bitmesine az kaldı</b><div class="small muted">${left} görevin kaldı. ${st.todayOk ? "Seri güvende, ama kusursuz gün hâlâ mümkün." : `Seriyi korumak için %60'a ulaşman lazım (${Math.ceil(ds.s * 0.6) - ds.d} görev daha).`}</div></div>`
     : "";
 
   return `
   <div class="topbar">
-    <div><div class="muted small">${fmtDate(k)}</div><h1>${greet}${S.profile.name ? ", " + esc(S.profile.name) : ""}</h1></div>
+    <div class="grow"><div class="date">${fmtDate(k)}</div><h1 style="margin-top:4px">${greet}${S.profile.name ? ", " + esc(S.profile.name) : ""}</h1></div>
+    <span class="lv-badge">LV ${li.level}</span>
   </div>
-  <div class="card glow">
-    <div class="hero">
-      <div class="ring">${ring(li.pct)}<div class="lv"><span>LEVEL</span><b>${li.level}</b></div></div>
-      <div class="grow">
-        <span class="title-badge">${titleOf(li.level)}</span>
-        <div class="row between mt" style="margin-top:8px"><span class="small"><b>${li.into}</b> <span class="muted">/ ${li.need} XP</span></span><span class="tiny muted">Lv ${li.level + 1}</span></div>
-        <div class="xpbar"><div style="width:${li.pct}%"></div></div>
-        <div class="chips mt" style="margin-top:10px"><span class="chip fire">🔥 ${st.total}</span><span class="chip gold">🪙 ${S.gold}</span>${mult ? `<span class="chip" style="color:var(--cyan)">×${(1 + mult / 100).toFixed(2)}</span>` : ""}</div>
-      </div>
-    </div>
+  <div class="card room-card">
+    ${roomHtml()}
+    <div class="room-info">
+      <div class="row between"><span class="title-badge">${titleOf(li.level)}</span><span class="tiny muted">${li.into} / ${li.need} XP</span></div>
+      ${xpBlocks(li.pct)}
+      <div class="chips"><span class="chip">Seri <b>${st.total}</b></span><span class="chip">Altın <b>${S.gold}</b></span>${mult ? `<span class="chip">Bonus <b>×${(1 + mult / 100).toFixed(2)}</b></span>` : ""}</div>
     <div class="quote">“${esc(quote)}”</div>
   </div>
   ${nudge}
   ${focusCard}
   ${workoutCard}
-  <div class="section-title"><h2>Bugünün görevleri</h2><span class="small muted"><b class="${doneCount === ds.s && ds.s ? "green" : ""}">${doneCount}</b>/${ds.s}</span></div>
+  <div class="section-title"><h2>Bugün</h2><span class="small muted"><b class="${doneCount === ds.s && ds.s ? "green" : ""}">${doneCount}</b>/${ds.s}</span></div>
   ${ds.s ? `<div class="daybar" style="margin:-4px 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}
   ${sorted.length ? sorted.map((t) => questHtml(t, comp[t.id])).join("") : `<div class="card empty"><div class="e">🗡️</div>Bugün için görev yok.<br><button class="btn sm mt" data-a="add-task">+ Görev ekle</button></div>`}
   <div class="row mt">
-    <button class="btn ghost grow" data-a="focus-open">🧠 Odak modu</button>
+    <button class="btn ghost grow" data-a="focus-open">Odak modu</button>
     <button class="btn ghost grow" data-a="add-task">＋ Görev</button>
   </div>`;
 }
@@ -444,7 +495,8 @@ function questHtml(t, xpGiven) {
   const done = xpGiven !== undefined;
   const xp = done ? xpGiven : Math.round(DIFFS[t.diff].xp * multiplier());
   return `<div class="quest ${done ? "done" : ""}" data-a="toggle" data-id="${t.id}">
-    <div class="ic" style="background:${CATS[t.cat]?.color}22">${t.icon || CATS[t.cat]?.icon}</div>
+    <div class="bar" style="background:${CATS[t.cat]?.color}"></div>
+    <div class="ic">${t.icon || CATS[t.cat]?.icon}</div>
     <div class="grow"><div class="t">${esc(t.title)}</div>
       <div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${t.overdue ? `<span class="red">Gecikti</span>` : ""}<span class="xp-tag">+${xp} XP</span></div></div>
     <div class="check">${done ? "✓" : ""}</div></div>`;
@@ -459,12 +511,13 @@ function renderTasks() {
     if (!list.length) return "";
     return `<div class="section-title"><h2>${title}</h2><span class="small muted">${list.length}</span></div>` +
       list.map((t) => `<div class="quest" data-a="edit-task" data-id="${t.id}">
-        <div class="ic" style="background:${CATS[t.cat]?.color}22">${t.icon}</div>
+        <div class="bar" style="background:${CATS[t.cat]?.color}"></div>
+        <div class="ic">${t.icon}</div>
         <div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span><span>${CATS[t.cat].label}</span><span>${schedText(t)}</span></div></div>
         <span class="muted">›</span></div>`).join("");
   };
   const doneOnce = active.filter((t) => t.type === "once" && t.doneAt).length;
-  return `<div class="topbar"><h1>Görevler</h1><button class="icon-btn" data-a="add-task">＋</button></div>
+  return `<div class="topbar"><h1>Plan</h1><button class="icon-btn" data-a="add-task" aria-label="Görev ekle">＋</button></div>
     <p class="muted small" style="margin-top:-6px">Görevlerini buradan düzenle. Bugün ekranında tamamla.</p>
     ${active.length ? group("daily", "Her gün") + group("weekly", "Belirli günler") + group("once", "Tek seferlik") : `<div class="card empty mt"><div class="e">🗡️</div>Henüz görev yok.</div>`}
     ${doneOnce ? `<p class="small muted center mt2">${doneOnce} tek seferlik görev tamamlandı ✓</p>` : ""}
@@ -490,7 +543,7 @@ function taskForm() {
 /* ---------- Spor ---------- */
 function renderFit() {
   const fit = S.fitness, p = fit.program;
-  if (!p) return `<div class="topbar"><h1>Spor</h1></div>
+  if (!p) return `<div class="topbar"><h1>Gelişim</h1></div>
     <div class="card glow center" style="padding:26px 18px">
       <div style="font-size:54px">🏋️</div><h2 class="mt">Önce seni tanıyalım</h2>
       <p class="muted small">10-15 dakikalık bir başlangıç testi: şınav, plank, squat ve dambılla iki hareket. Sonuçlara göre evde, dambıl ve Z barla yapacağın programını çıkarırım.</p>
@@ -502,7 +555,7 @@ function renderFit() {
   const next = p.workouts[p.next % p.workouts.length];
   const done = sessionOn(k);
   const g = GOALS[p.goal];
-  return `<div class="topbar"><h1>Spor</h1><span class="chip">${g.emoji} ${g.label}</span></div>
+  return `<div class="topbar"><h1>Gelişim</h1><span class="chip">${g.emoji} ${g.label}</span></div>
   ${fit.active ? `<div class="card workout-hero"><div class="row between"><div><div class="tiny muted" style="font-weight:800">DEVAM EDEN</div><h3>${esc(p.workouts.find((w) => w.id === fit.active.workoutId)?.name)}</h3></div><button class="btn sm" data-a="open-session">Devam ▶</button></div></div>`
     : `<div class="card workout-hero">
       <div class="tiny" style="font-weight:800;color:var(--orange)">${done ? "BUGÜN TAMAMLANDI ✓" : isTrainingDay(k) ? "BUGÜN ANTRENMAN GÜNÜ" : "BUGÜN DİNLENME GÜNÜ"}</div>
@@ -602,10 +655,10 @@ function renderRewards() {
     else action = `<button class="btn sm gold" data-a="claim" data-id="${r.id}" ${S.gold >= r.cost ? "" : "disabled"}>Satın al</button>`;
     return `<div class="card reward ${S.gold >= r.cost || claimed ? "" : "locked"}" data-a="edit-reward" data-id="${r.id}"><div class="ic">${r.icon}</div><div class="grow"><b>${esc(r.title)}</b>${status}</div>${action}</div>`;
   });
-  return `<div class="topbar"><h1>Ödüller</h1><span class="chip gold">🪙 ${S.gold}</span></div>
+  return `<div class="topbar"><div class="row"><button class="icon-btn" data-a="go-me" aria-label="Geri">‹</button><h1>Ödüller</h1></div><span class="chip">Altın <b>${S.gold}</b></span></div>
     <p class="muted small" style="margin-top:-6px">Kendine söz ver: hak edince al. Her görev XP'nin yarısı kadar altın kazandırır.</p>
     <div class="mt">${items.join("") || `<div class="card empty"><div class="e">🎁</div>Henüz ödül yok.</div>`}</div>
-    <button class="fab" data-a="add-reward">＋</button>`;
+    <button class="btn ghost block mt" data-a="add-reward">＋ Yeni ödül</button>`;
 }
 function rewardForm() {
   return `<h2>${F.id ? "Ödülü düzenle" : "Yeni ödül"}</h2>
@@ -623,17 +676,21 @@ function renderMe() {
   const li = levelInfo(S.xp), st = streakInfo();
   const k = dkey();
   const week = Array.from({ length: 7 }, (_, i) => addDays(k, i - 6)).map((date) => ({ date, ...dayStat(date) }));
-  return `<div class="topbar"><h1>${esc(S.profile.name || "Ben")}</h1><button class="icon-btn" data-a="settings">⚙️</button></div>
-  <div class="card glow"><div class="hero"><div class="ring">${ring(li.pct)}<div class="lv"><span>LEVEL</span><b>${li.level}</b></div></div>
-    <div class="grow"><span class="title-badge">${titleOf(li.level)}</span><div class="small mt" style="margin-top:8px"><b>${S.xp}</b> <span class="muted">toplam XP</span></div>
-    <div class="small"><span class="muted">Sıradaki unvan:</span> ${titleOf(Math.floor((li.level - 1) / 5) * 5 + 6)} <span class="muted">(Lv ${Math.floor((li.level - 1) / 5) * 5 + 6})</span></div></div></div></div>
-  <div class="stat-grid mt">
-    <div class="stat"><b>🔥 ${st.total}</b><span>Mevcut seri</span></div>
-    <div class="stat"><b>🏅 ${S.stats.bestStreak}</b><span>En iyi seri</span></div>
-    <div class="stat"><b>✅ ${S.stats.tasksDone}</b><span>Tamamlanan görev</span></div>
-    <div class="stat"><b>🏋️ ${S.stats.workouts}</b><span>Antrenman</span></div>
-    <div class="stat"><b>🧠 ${S.stats.focusMin}</b><span>Odak dakikası</span></div>
-    <div class="stat"><b>💯 ${S.stats.perfectDays}</b><span>Kusursuz gün</span></div>
+  const openRewards = S.rewards.filter((r) => (r.mode === "level" ? li.level >= r.level : S.gold >= r.cost) && (!(r.claims || []).length || r.repeat)).length;
+  return `<div class="topbar"><h1>${esc(S.profile.name || "Ben")}</h1><button class="icon-btn" data-a="settings" aria-label="Ayarlar">${icon("gear", "currentColor", 2)}</button></div>
+  <div class="card room-card">${roomHtml({ editable: true })}
+    <div class="room-info"><div class="row between"><span class="title-badge">LV ${li.level} · ${titleOf(li.level)}</span><span class="tiny muted">${S.xp} toplam XP</span></div>
+    ${xpBlocks(li.pct)}
+    <div class="tiny muted">Sıradaki unvan: <b style="color:var(--ink)">${titleOf(Math.floor((li.level - 1) / 5) * 5 + 6)}</b> (Lv ${Math.floor((li.level - 1) / 5) * 5 + 6})${li.level < 5 ? " · Lv 3'te filiz, Lv 5'te bitkin gelir" : ""}</div></div></div>
+  <button class="card row mt" data-a="go-rewards" style="width:100%;text-align:left;color:var(--ink)"><span style="color:var(--acc)">${icon("gift", "currentColor", 3)}</span><div class="grow"><b class="px-font" style="font-size:16px">Ödüller</b><div class="tiny muted">${S.gold} altın · ${openRewards} ödül alınabilir</div></div><span class="muted px-font">›</span></button>
+  <div class="section-title"><h2>İstatistik</h2></div>
+  <div class="stat-grid">
+    <div class="stat"><b>${st.total}</b><span>Mevcut seri</span></div>
+    <div class="stat"><b>${S.stats.bestStreak}</b><span>En iyi seri</span></div>
+    <div class="stat"><b>${S.stats.tasksDone}</b><span>Tamamlanan görev</span></div>
+    <div class="stat"><b>${S.stats.workouts}</b><span>Antrenman</span></div>
+    <div class="stat"><b>${S.stats.focusMin}</b><span>Odak dakikası</span></div>
+    <div class="stat"><b>${S.stats.perfectDays}</b><span>Kusursuz gün</span></div>
   </div>
   <div class="section-title"><h2>Son 7 gün</h2></div>
   <div class="card"><div class="bars">${week.map((w) => {
@@ -651,7 +708,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v1.2</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.0</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -718,6 +775,9 @@ function cloudForm() {
 function settingsForm() {
   return `<h2>Ayarlar</h2>
   <label class="f"><span>Adın</span>${inp("name")}</label>
+  <label class="f"><span>Tema</span>${seg("theme", [["auto", "Otomatik"], ["light", "Gündüz"], ["dark", "Gece"]], F.theme)}</label>
+  <div class="note mt">Otomatikte <b>${esc(S.prefs.place || "konumun")}</b> için gün doğumunda (${sunText(S.prefs).rise}) gündüz temasına, gün batımında (${sunText(S.prefs).set}) gece temasına geçer.
+  <div class="mt" style="margin-top:8px"><button class="btn sm ghost" data-a="geo">Konumumu kullan</button></div></div>
   <button class="btn block mt" data-a="save-settings">Kaydet</button>
   <div class="note mt2">Uygulamayı iPhone'da tam ekran kullanmak için: Safari'de paylaş ⬆️ → <b>Ana Ekrana Ekle</b>.</div>
   <button class="btn danger block mt2" data-a="reset">Tüm verileri sıfırla</button>`;
@@ -990,8 +1050,38 @@ const A = {
   },
   "cloud-sync": () => { pull().then(() => toast(cloud.error ? "⚠️ " + cloud.error : "☁️ Senkronize edildi")); },
   "cloud-out": async () => { if (confirm("Buluttan çıkış yapılsın mı? Veriler bu telefonda kalır.")) { await signOut(); render(); } },
-  settings: () => { F = { name: S.profile.name }; openSheet(settingsForm); },
-  "save-settings": () => { S.profile.name = String(F.name || "").trim() || S.profile.name; save(); closeSheet(); render(); },
+  settings: () => { F = { name: S.profile.name, theme: S.prefs.theme }; openSheet(settingsForm); },
+  "save-settings": () => {
+    S.profile.name = String(F.name || "").trim() || S.profile.name;
+    S.prefs.theme = F.theme || "auto";
+    save(); applyTheme(S.prefs); closeSheet(); render();
+  },
+  geo: (el) => {
+    if (!navigator.geolocation) return toast("Konum desteklenmiyor");
+    el.disabled = true;
+    navigator.geolocation.getCurrentPosition((p) => {
+      S.prefs.lat = +p.coords.latitude.toFixed(3); S.prefs.lon = +p.coords.longitude.toFixed(3); S.prefs.place = "Konumun";
+      save(); applyTheme(S.prefs); rerenderSheet(); render(); toast("Konum kaydedildi");
+    }, () => { el.disabled = false; toast("Konum alınamadı, İzmir kullanılıyor"); }, { timeout: 10000, maximumAge: 864e5 });
+  },
+  "go-rewards": () => { UI.tab = "rewards"; render(); scrollTo(0, 0); },
+  "go-me": () => { UI.tab = "me"; render(); scrollTo(0, 0); },
+  quick: () => {
+    openSheet(() => `<h2>Hızlı ekle</h2><div class="quick mt">
+      <button data-a="add-task"><b>Görev</b><span>Yeni alışkanlık ya da iş</span></button>
+      <button data-a="focus-open"><b>Odak modu</b><span>15-60 dk derin çalışma</span></button>
+      <button data-a="add-reward"><b>Ödül</b><span>Kendine söz ver</span></button>
+      <button data-a="quick-workout"><b>Antrenman</b><span>${S.fitness.program ? "Sıradakini başlat" : "Önce test yap"}</span></button>
+    </div>`);
+  },
+  "quick-workout": () => { closeSheet(); if (S.fitness.program) A["start-workout"](); else { UI.tab = "fit"; render(); } },
+  "avatar-open": () => openSheet(() => `<div class="row between"><h2>Karakterin</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>${avatarEditor()}<button class="btn block mt2" data-a="close-sheet">Tamam</button><div style="height:12px"></div>`, true),
+  av: (el) => {
+    const k = el.dataset.k, v = el.dataset.v;
+    S.avatar[k] = k === "glasses" ? v === "1" : (k === "hair" || k === "beard") ? v : +v;
+    save();
+    if (sheetFn) rerenderSheet(); else render();
+  },
   reset: () => {
     if (!confirm("TÜM veriler silinecek. Emin misin?")) return;
     if (!confirm("Son kez soruyorum: geri dönüşü yok. Önce yedek aldın mı? Silinsin mi?")) return;
@@ -1098,10 +1188,16 @@ setInterval(() => {
     if (left <= 0) { UI.restEnd = 0; $("#rest")?.remove(); navigator.vibrate?.([150, 80, 150]); toast("💥 Dinlenme bitti, sıradaki set!"); }
   }
   if (dkey() !== UI.lastDay) { UI.lastDay = dkey(); render(); }
+  if (applyTheme(S.prefs) && !sheetFn) render();
 }, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !sheetFn) render(); });
 
 /* ---------------- Başlat ---------------- */
+applyTheme(S.prefs);
+$("#tabbar").innerHTML = [
+  ["today", "home", "Bugün"], ["tasks", "cal", "Plan"], null, ["fit", "dumb", "Gelişim"], ["me", "user", "Ben"],
+].map((t) => t ? `<button data-tab="${t[0]}">${icon(t[1], "currentColor", 3)}<span>${t[2]}</span></button>`
+  : `<button class="plus" data-a="quick" aria-label="Hızlı ekle">${icon("plus", "currentColor", 3)}</button>`).join("");
 initCloud({ get: () => S, apply: applyRemote, onChange: () => { if (UI.tab === "me" && !sheetFn) render(); } });
 if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
 render();
