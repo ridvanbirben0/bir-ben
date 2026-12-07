@@ -4,7 +4,7 @@ import {
 } from "./fitness.js";
 import { PAL, applyTheme, currentTheme, greeting, sunText, DEFAULT_PLACE } from "./theme.js";
 import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, BEARD_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, GLASSES, HATS, OUTFITS, DEFAULT_AVATAR, PRESET_RIDVAN, normalizeAvatar, outfitFor } from "./avatar.js";
-import { STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BLOCKERS, BLOCKER_TIPS, MOTIVE_Q, INJURY_REGIONS, CHORE_PRESETS, PEAK_WINDOWS, buildProfile, suggestions, pairingTip } from "./persona.js";
+import { allActivities, STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BLOCKERS, BLOCKER_TIPS, MOTIVE_Q, INJURY_REGIONS, CHORE_PRESETS, PEAK_WINDOWS, buildProfile, suggestions, pairingTip } from "./persona.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -492,18 +492,24 @@ function personaPage() {
     <ul class="small muted" style="padding-left:18px;margin:10px 0 0;line-height:1.6"><li>8 kısa bölüm, toplam ~10 dakika</li><li>İstediğin yerde bırakabilirsin, kaldığın yerden devam eder</li><li>Doğru cevap yok; ne kadar dürüst olursan program o kadar sana uyar</li></ul></div>
     <div class="av-stage mt">${avatarSVG(S.avatar, 6, { happy: true, outfit: outfitFor(S.avatar, dkey()) })}</div>${nav("Başlayalım")}`;
   if (p === 1) body = `<label class="f"><span>1 yıl sonra hayatında ne değişmiş olsun?</span>${ta("dream", "Örn: Çiğdem EP çıkmış, ortalamam 3'ün üstünde, sigarayı bırakmışım…", 3)}</label>
-    <div class="label mt2">Önümüzdeki 3 ayın hedefleri (en fazla 3)</div>
-    ${[1, 2, 3].map((i) => `<div class="card mt" style="padding:10px">${inp("g" + i, "text", ["Örn: Çiğdem EP'yi bitirmek", "Örn: Finallerden BB üstü", "Örn: Haftada 15 km koşmak"][i - 1])}<div style="margin-top:8px">${sel("g" + i + "s", statOpts)}</div></div>`).join("")}
+    <div class="label mt2">Önümüzdeki 3 ayın hedefleri</div>
+    ${Array.from({ length: +F.goalN || 3 }, (_, k) => k + 1).map((i) => `<div class="card mt" style="padding:10px">${inp("g" + i, "text", ["Örn: Çiğdem EP'yi bitirmek", "Örn: Finallerden BB üstü", "Örn: Haftada 15 km koşmak"][i - 1] || "Bir hedef daha")}<div style="margin-top:8px">${sel("g" + i + "s", statOpts)}</div></div>`).join("")}
+    ${(+F.goalN || 3) < 8 ? `<button class="btn ghost block mt" data-a="pq-more" data-k="goalN" data-d="3">＋ Hedef ekle</button>` : ""}
     <label class="f"><span>5 yıl sonraki sen nasıl biri? (isteğe bağlı)</span>${ta("future", "Kısaca…", 2)}</label>${nav()}`;
   if (p === 2) {
-    const answered = ACTIVITIES.filter(([id]) => F["l_" + id]).length;
+    const ACTS = allActivities(F);
+    const answered = ACTS.filter(([id]) => F["l_" + id]).length;
     body = `<p class="small muted">Her biri için seç. Sevdiklerin <b>ödüllere</b>, sevmediklerin <b>daha çok XP'ye</b> dönüşecek. Seçince bir sonrakine geçer.</p>
-    <div class="row between" style="position:sticky;top:-10px;z-index:2;background:var(--bg);padding:8px 0"><span class="label">${answered} / ${ACTIVITIES.length} cevaplandı</span>${answered < ACTIVITIES.length ? `<button class="btn sm ghost" data-a="like-skip">Kalanlar: fark etmez</button>` : ""}</div>
-    ${ACTIVITIES.map(([id, label]) => `<div class="likecard ${F["l_" + id] ? "answered" : ""}" id="lc_${id}"><div class="lc-title">${label}</div><div class="likeseg">
-      ${[["like", "♥ Severim"], ["meh", "Fark etmez"], ["hate", "✕ Sevmem"]].map(([v, t]) => `<button data-a="like" data-k="${id}" data-v="${v}" class="${F["l_" + id] === v ? "on " + v : ""}">${t}</button>`).join("")}</div></div>`).join("")}${nav()}`;
+    <div class="row between" style="position:sticky;top:-10px;z-index:2;background:var(--bg);padding:8px 0"><span class="label">${answered} / ${ACTS.length} cevaplandı</span>${answered < ACTS.length ? `<button class="btn sm ghost" data-a="like-skip">Kalanlar: fark etmez</button>` : ""}</div>
+    ${ACTS.map(([id, label]) => `<div class="likecard ${F["l_" + id] ? "answered" : ""}" id="lc_${id}"><div class="row between"><div class="lc-title">${esc(label)}</div>${id.startsWith("u_") ? `<button class="btn sm ghost" data-a="act-del" data-k="${id}" style="margin-bottom:10px">Sil</button>` : ""}</div><div class="likeseg">
+      ${[["like", "♥ Severim"], ["meh", "Fark etmez"], ["hate", "✕ Sevmem"]].map(([v, t]) => `<button data-a="like" data-k="${id}" data-v="${v}" class="${F["l_" + id] === v ? "on " + v : ""}">${t}</button>`).join("")}</div></div>`).join("")}
+    <div class="card mt2"><div class="label">Listede olmayan bir şey ekle</div>
+      <div style="margin-top:8px">${inp("newAct", "text", "Örn: Fotoğraf çekmek, satranç, konser…")}</div>
+      <div class="row" style="margin-top:8px"><div class="grow">${sel("newActCat", Object.entries(CATS).map(([k, c]) => [k, c.label]))}</div><button class="btn sm" data-a="act-add">Ekle</button></div></div>${nav()}`;
   }
   if (p === 3) body = `<p class="small muted">Yapmak isteyip bir türlü yapamadığın şeyler. Her biri için seni en çok ne durduruyor?</p>
-    ${[1, 2, 3, 4].map((i) => `<div class="card mt" style="padding:10px">${inp("wt" + i, "text", ["Örn: Ahşap boyama", "Örn: 2. el pazarı gezmek", "Örn: İngilizce çalışmak", "Örn: Erken kalkmak"][i - 1])}<div style="margin-top:8px">${sel("wb" + i, Object.entries(BLOCKERS))}</div></div>`).join("")}${nav()}`;
+    ${Array.from({ length: +F.wantN || 4 }, (_, k) => k + 1).map((i) => `<div class="card mt" style="padding:10px">${inp("wt" + i, "text", ["Örn: Ahşap boyama", "Örn: 2. el pazarı gezmek", "Örn: İngilizce çalışmak", "Örn: Erken kalkmak"][i - 1] || "Bir tane daha")}<div style="margin-top:8px">${sel("wb" + i, Object.entries(BLOCKERS))}</div></div>`).join("")}
+    ${(+F.wantN || 4) < 15 ? `<button class="btn ghost block mt" data-a="pq-more" data-k="wantN" data-d="4">＋ Bir tane daha ekle</button>` : ""}${nav()}`;
   if (p === 4) body = `<div class="row"><label class="f grow"><span>Genelde kaçta kalkarsın?</span>${inp("wake", "time")}</label><label class="f grow"><span>Kaçta yatarsın?</span>${inp("bed", "time")}</label></div>
     <label class="f"><span>Hedef uyku süren</span>${seg("sleep", [["6", "6 sa"], ["7", "7 sa"], ["8", "8 sa"], ["9", "9 sa"]], F.sleep)}</label>
     <label class="f"><span>Enerjin en çok ne zaman yüksek?</span>${seg("peak", [["sabah", "Sabah"], ["oglen", "Öğleden s."], ["aksam", "Akşam"], ["gece", "Gece"]], F.peak)}</label>
@@ -531,9 +537,12 @@ function personaPage() {
     ${F.f_kalkan ? `<div class="card" style="margin:6px 0 10px"><label class="f" style="margin-top:0"><span>Takma ad</span>${inp("f_kalkan_alias", "text", "Kalkan")}</label></div>` : ""}
     <div class="note mt">Uzun süredir her gün yoğun alkol kullanan biri için birden bırakmak tehlikeli olabilir; o durumda azaltma ve doktor desteği gerekir. Ücretsiz destek: <b>ALO 171</b> (sigara bırakma), <b>Yeşilay 115</b> (alkol ve diğer bağımlılıklar).</div>${nav()}`;
   if (p === 8) body = `<p class="small muted">Düzenli yaptığın işleri seç ve ne sıklıkla yaptığını yaz. Her biri bir <b>ihtiyaç barı</b> olur: zamanla boşalır, yaklaşınca ve gecikince uyarır. Sonra kendi alışkanlığına göre sıklığı öğrenir.</p>
-    ${CHORE_PRESETS.map(([id, name, ic, def]) => `<div class="row" style="padding:7px 0;border-bottom:2px solid var(--line)"><button data-a="tog" data-k="c_${id}" class="check" style="${F["c_" + id] ? "background:var(--acc);border-color:var(--acc);color:var(--acc-ink)" : ""}" aria-label="${name}">${F["c_" + id] ? "✓" : ""}</button>
+    ${CHORE_PRESETS.concat((F.customChores || []).map((c) => [c.id, c.name, c.icon, c.every])).map(([id, name, ic, def]) => `<div class="row" style="padding:7px 0;border-bottom:2px solid var(--line)"><button data-a="tog" data-k="c_${id}" class="check" style="${F["c_" + id] ? "background:var(--acc);border-color:var(--acc);color:var(--acc-ink)" : ""}" aria-label="${name}">${F["c_" + id] ? "✓" : ""}</button>
       <span style="font-size:20px">${ic}</span><span class="grow small" style="font-weight:600">${name}</span>
-      ${F["c_" + id] ? `<span class="tiny muted">her</span><input type="number" inputmode="numeric" data-in="ce_${id}" value="${esc(F["ce_" + id] ?? def)}" style="width:62px;padding:8px;text-align:center"><span class="tiny muted">günde</span>` : ""}</div>`).join("")}${nav("Karakterimi oluştur")}`;
+      ${F["c_" + id] ? `<span class="tiny muted">her</span><input type="number" inputmode="numeric" data-in="ce_${id}" value="${esc(F["ce_" + id] ?? def)}" style="width:62px;padding:8px;text-align:center"><span class="tiny muted">günde</span>` : ""}</div>`).join("")}
+    <div class="card mt2"><div class="label">Kendi sorumluluğunu ekle</div>
+      <div style="margin-top:8px">${inp("newChore", "text", "Örn: Kediye mama, saç tıraşı, takım raporu…")}</div>
+      <div class="row" style="margin-top:8px"><span class="tiny muted">her</span><input type="number" inputmode="numeric" data-in="newChoreEvery" value="${esc(F.newChoreEvery ?? 7)}" style="width:70px;padding:8px;text-align:center"><span class="tiny muted grow">günde bir</span><button class="btn sm" data-a="chore-add-q">Ekle</button></div></div>${nav("Karakterimi oluştur")}`;
   if (p === 9) {
     const pr = buildProfile(F);
     const sug = suggestions(pr, S.tasks.filter((t) => !t.deletedAt).map((t) => t.title));
@@ -566,7 +575,7 @@ function characterCard() {
   const p = S.me;
   if (!p?.done) return "";
   const cls = CLASSES[p.cls];
-  const LIKE = Object.fromEntries(ACTIVITIES.map((a) => [a[0], a[1]]));
+  const LIKE = Object.fromEntries(allActivities(p.answers || {}).map((a) => [a[0], a[1]]));
   const fr = p.freedom || {};
   const frList = [fr.sigara && "Sigara", fr.alkol && "Alkol", fr.sosyal && "Sosyal medya", fr.kalkan && fr.kalkan.alias].filter(Boolean);
   return `<div class="row between"><h2>Karakter kartın</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
@@ -979,7 +988,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.1.1</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.1.2</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -1347,17 +1356,38 @@ const A = {
   "pq-prev": () => { UI.pq = Math.max(0, (UI.pq || 0) - 1); rerenderSheet(); $("#sheet").scrollTop = 0; },
   "pq-exit": () => { if ((UI.pq || 0) > 0 && UI.pq < 9) { S.meDraft = { ...F, _p: UI.pq }; save(); toast("Kaydedildi, istediğin zaman devam edebilirsin"); } closeSheet(); render(); },
   "pq-apply": () => applyPersona(),
+  "pq-more": (el) => { const k = el.dataset.k; F[k] = (+F[k] || +el.dataset.d) + 1; rerenderSheet(); },
+  "act-add": () => {
+    const label = String(F.newAct || "").trim();
+    if (!label) return toast("Bir etkinlik yaz");
+    const id = "u_" + uid();
+    F.customActs = [...(F.customActs || []), { id, label, cat: F.newActCat || "kisisel" }];
+    F.newAct = "";
+    rerenderSheet();
+    document.getElementById("lc_" + id)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  },
+  "act-del": (el) => { F.customActs = (F.customActs || []).filter((a) => a.id !== el.dataset.k); delete F["l_" + el.dataset.k]; rerenderSheet(); },
+  "chore-add-q": () => {
+    const name = String(F.newChore || "").trim();
+    if (!name) return toast("Bir ad yaz");
+    const id = "u_" + uid();
+    F.customChores = [...(F.customChores || []), { id, name, icon: "🔁", every: Math.max(1, +F.newChoreEvery || 7) }];
+    F["c_" + id] = true; F["ce_" + id] = Math.max(1, +F.newChoreEvery || 7);
+    F.newChore = "";
+    rerenderSheet();
+  },
   like: (el) => {
     const id = el.dataset.k;
     F["l_" + id] = el.dataset.v;
     rerenderSheet();
-    const idx = ACTIVITIES.findIndex((x) => x[0] === id);
-    const next = ACTIVITIES.slice(idx + 1).find(([n]) => !F["l_" + n]) || ACTIVITIES[idx + 1];
+    const ACTS = allActivities(F);
+    const idx = ACTS.findIndex((x) => x[0] === id);
+    const next = ACTS.slice(idx + 1).find(([n]) => !F["l_" + n]) || ACTS[idx + 1];
     const elN = next && document.getElementById("lc_" + next[0]);
     const sh = $("#sheet");
     if (elN && sh) sh.scrollTo({ top: elN.offsetTop - 140, behavior: "smooth" });
   },
-  "like-skip": () => { ACTIVITIES.forEach(([id]) => { if (!F["l_" + id]) F["l_" + id] = "meh"; }); rerenderSheet(); },
+  "like-skip": () => { allActivities(F).forEach(([id]) => { if (!F["l_" + id]) F["l_" + id] = "meh"; }); rerenderSheet(); },
   tog: (el) => { F[el.dataset.k] = !F[el.dataset.k]; rerenderSheet(); },
   sug: (el) => { const k = "s_" + el.dataset.k; F[k] = F[k] === false; rerenderSheet(); },
   "card-open": () => openSheet(characterCard, true),
