@@ -5,6 +5,7 @@ import {
 import { PAL, applyTheme, currentTheme, greeting, sunText, DEFAULT_PLACE } from "./theme.js";
 import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, BEARD_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, GLASSES, HATS, OUTFITS, DEFAULT_AVATAR, PRESET_RIDVAN, normalizeAvatar, outfitFor } from "./avatar.js";
 import { cap, allActivities, STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BLOCKERS, BLOCKER_TIPS, MOTIVE_Q, INJURY_REGIONS, CHORE_PRESETS, PEAK_WINDOWS, buildProfile, suggestions, pairingTip } from "./persona.js";
+import { freshSchool, classesOn, absences, defaultAbsLimit, upcomingExams, examTitle, addDaysK, toMin, EXAM_KINDS, COURSE_COLORS, PRESET_DEU_RIDVAN } from "./school.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -109,6 +110,7 @@ const fresh = () => ({
   focus: null,
   fitness: { tests: [], program: null, sessions: [], active: null },
   meta: { updatedAt: 0, syncedUser: null, lastRoll: null, shieldAt: null },
+  school: freshSchool(),
   me: null, meDraft: null, statXp: null, shields: 1, shieldDays: {}, penaltyDays: {}, chores: [],
   prefs: { theme: "auto", lat: DEFAULT_PLACE.lat, lon: DEFAULT_PLACE.lon, place: DEFAULT_PLACE.place },
   avatar: { ...DEFAULT_AVATAR },
@@ -124,6 +126,7 @@ function normalize(raw) {
   o.prefs = Object.assign(fresh().prefs, o.prefs);
   o.avatar = normalizeAvatar(o.avatar);
   o.chores ||= []; o.shieldDays ||= {}; o.penaltyDays ||= {};
+  o.school = Object.assign(freshSchool(), o.school);
   (o.tasks || []).forEach((t) => (t.title = cap(t.title)));
   (o.rewards || []).forEach((r) => (r.title = cap(r.title)));
   o.chores.forEach((c) => (c.name = cap(c.name)));
@@ -181,6 +184,7 @@ function scheduledOn(t, k) {
   if (t.type === "daily") return true;
   if (t.type === "weekly") return (t.days || []).includes(wday(k));
   if (t.type === "once") return t.date === k;
+  if (t.type === "range") return k >= t.from && k <= t.to;
   return false;
 }
 function todaysTasks(k = dkey()) {
@@ -665,6 +669,165 @@ function choreForm() {
   ${F.id ? `<button class="btn danger block mt" data-a="chore-del">Sil</button>` : ""}`;
 }
 
+/* ================= OKUL + HAFTALIK TAKVİM ================= */
+const fmtShort = (k) => { const d = parseKey(k); return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}`; };
+const minNow = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const durTxt = (m) => (m >= 60 ? `${Math.floor(m / 60)} sa ${m % 60 ? (m % 60) + " dk" : ""}` : `${m} dk`).trim();
+const daysUntil = (k) => Math.round((parseKey(k) - parseKey(dkey())) / 864e5);
+const absLimitOf = (c) => (c.absLimit != null && c.absLimit !== "" ? +c.absLimit : defaultAbsLimit(c));
+const isRidvan = () => /r[ıi]dvan/i.test(S.profile.name || "");
+
+function syncPrepTasks() {
+  const sc = S.school, today = dkey();
+  for (const e of sc.exams) {
+    const id = "prep_" + e.id;
+    let t = S.tasks.find((x) => x.id === id);
+    const c = sc.courses.find((x) => x.id === e.courseId);
+    const want = +e.prep > 0 && !e.optional && e.date > today;
+    if (!want) { if (t && !t.deletedAt) t.deletedAt = today; continue; }
+    const from = addDaysK(e.date, -(+e.prep)), to = addDaysK(e.date, -1);
+    const data = { title: `${EXAM_KINDS[e.kind]} hazırlığı: ${c ? c.name : "Sınav"}`, icon: "📖", cat: "ders", diff: 3, type: "range", from, to, examId: e.id, deletedAt: null };
+    if (t) Object.assign(t, data);
+    else S.tasks.push({ id, createdAt: from > today ? from : today, days: [], date: null, time: "", goal: null, ...data });
+  }
+  for (const t of S.tasks) if (t.examId && !sc.exams.some((e) => e.id === t.examId) && !t.deletedAt) t.deletedAt = today;
+}
+
+function classRow(x, k) {
+  const { course: c, slot: s, key } = x;
+  const att = S.school.att[key];
+  const isToday = k === dkey();
+  const n = minNow(), a = toMin(s.s), b = toMin(s.e);
+  const phase = !isToday ? (k < dkey() ? "after" : "before") : n < a ? "before" : n < b ? "during" : "after";
+  const abs = absences(S.school, c), lim = absLimitOf(c);
+  const when = !isToday ? "" : phase === "before" ? (a - n <= 180 ? `${durTxt(a - n)} sonra` : "") : phase === "during" ? "Şu an derste" : "Bitti";
+  let act = "";
+  if (c.attend === false) act = `<span class="pill">Muaf</span>`;
+  else if (att) act = `<button class="pill ${att === "gittim" ? "green" : "red"}" data-a="att-clear" data-k="${key}" style="padding:6px 9px">${{ gittim: "Gittim ✓", gitmedim: "Gitmedim", gitmeyecegim: "Gitmeyeceğim" }[att]}</button>`;
+  else if (phase === "before") act = `<button class="btn sm ghost" data-a="att" data-k="${key}" data-v="gitmeyecegim">Gitmeyeceğim</button>`;
+  else act = `<div class="row" style="gap:6px"><button class="btn sm green" data-a="att" data-k="${key}" data-v="gittim">Gittim</button><button class="btn sm ghost" data-a="att" data-k="${key}" data-v="gitmedim">Gitmedim</button></div>`;
+  return `<div class="quest" style="${c.attend === false ? "opacity:.6" : ""}"><div class="bar" style="background:${c.color}"></div>
+    <div style="width:54px;flex:none;text-align:center"><div class="px-font" style="font-size:16px;font-weight:700">${s.s}</div><div class="tiny muted">${s.e}</div></div>
+    <div class="grow"><div class="t">${esc(c.name)}</div><div class="meta"><span>${esc(c.code || "")}</span>${s.room ? `<span>${esc(s.room)}</span>` : ""}${when ? `<span style="color:var(--info)">${when}</span>` : ""}
+      ${c.attend !== false ? `<span class="${lim - abs <= 1 ? "red" : ""}">Devamsızlık ${abs}/${lim}</span>` : ""}</div>
+      <div style="margin-top:10px">${act}</div></div></div>`;
+}
+function examCountdowns() {
+  const list = upcomingExams(S.school, dkey()).filter((e) => daysUntil(e.date) <= 30).slice(0, 2);
+  if (!list.length) return "";
+  return list.map((e) => {
+    const d = daysUntil(e.date);
+    return `<div class="card mt" style="border-color:${d <= 3 ? "var(--warn)" : "var(--line)"}"><div class="row"><div class="grow"><div class="label" style="color:${d <= 3 ? "var(--warn)" : "var(--acc)"}">${EXAM_KINDS[e.kind]}</div>
+      <b class="px-font" style="font-size:17px">${esc(examTitle(S.school, e).split(": ")[1])}</b><div class="tiny muted">${fmtDate(e.date)} · ${e.time}${e.room ? " · " + esc(e.room) : ""}</div></div>
+      <div class="center"><div class="px-font" style="font-size:34px;font-weight:700;line-height:1;color:${d <= 3 ? "var(--warn)" : "var(--ink)"}">${d === 0 ? "BUGÜN" : d}</div>${d ? `<div class="tiny muted">gün</div>` : ""}</div></div></div>`;
+  }).join("");
+}
+function todaySchool() {
+  const k = dkey();
+  const cls = classesOn(S.school, k).filter((x) => x.course.attend !== false);
+  return `${examCountdowns()}${cls.length ? `<div class="section-title"><h2>Dersler</h2><span class="small muted">${cls.length}</span></div>${cls.map((x) => classRow(x, k)).join("")}` : ""}`;
+}
+
+/* ----- Plan sekmesi ----- */
+function weekStartOf(k) { return addDaysK(k, -wday(k)); }
+function agendaFor(k) {
+  const items = [];
+  for (const x of classesOn(S.school, k)) items.push({ t: x.slot.s, html: classRow(x, k) });
+  for (const e of S.school.exams.filter((e) => e.date === k)) items.push({ t: e.time, html: `<div class="quest" style="border-color:var(--warn)"><div class="bar" style="background:var(--warn)"></div><div style="width:54px;flex:none;text-align:center"><div class="px-font" style="font-size:16px;font-weight:700">${e.time}</div></div><div class="grow"><div class="t">${esc(examTitle(S.school, e))}</div><div class="meta">${e.room ? `<span>${esc(e.room)}</span>` : ""}${e.optional ? `<span>Gerekirse</span>` : ""}</div></div></div>` });
+  const comp = S.completions[k] || {};
+  const tasks = k === dkey() ? todaysTasks(k) : S.tasks.filter((t) => !t.deletedAt && scheduledOn(t, k));
+  for (const t of tasks) {
+    const done = comp[t.id] !== undefined;
+    items.push({ t: t.time || "99:99", html: k === dkey() ? questHtml(t, comp[t.id]) : `<div class="quest ${done ? "done" : ""}"><div class="bar" style="background:${CATS[t.cat]?.color}"></div><div class="ic">${t.icon}</div><div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}</div></div>${done ? `<div class="check">✓</div>` : ""}</div>` });
+  }
+  if (isTrainingDay(k) && S.fitness.program) {
+    const p = S.fitness.program, s = sessionOn(k);
+    items.push({ t: "98:00", html: `<div class="quest ${s ? "done" : ""}"><div class="bar" style="background:var(--acc)"></div><div class="ic">🏋️</div><div class="grow"><div class="t">Antrenman${s ? ": " + esc(s.name) : ""}</div><div class="meta"><span>${p.minutes || 45} dk</span></div></div></div>` });
+  }
+  for (const c of S.chores) {
+    const due = c.last ? addDaysK(c.last, c.every) : dkey();
+    if (due === k || (k === dkey() && due < k)) items.push({ t: "99:98", html: choreRow(c, true) });
+  }
+  return items.sort((a, b) => a.t.localeCompare(b.t)).map((x) => x.html).join("");
+}
+function planWeek() {
+  const today = dkey();
+  UI.planDay ||= today;
+  UI.weekStart ||= weekStartOf(UI.planDay);
+  const days = Array.from({ length: 7 }, (_, i) => addDaysK(UI.weekStart, i));
+  const dots = (k) => {
+    const n = classesOn(S.school, k).filter((x) => x.course.attend !== false).length;
+    const ex = S.school.exams.some((e) => e.date === k && !e.optional);
+    return `${n ? `<i style="background:var(--info)"></i>` : ""}${ex ? `<i style="background:var(--warn)"></i>` : ""}`;
+  };
+  const sel = UI.planDay;
+  const agenda = agendaFor(sel);
+  return `<div class="row between mt"><button class="icon-btn" data-a="wk" data-v="-7" aria-label="Önceki hafta">‹</button>
+    <b class="px-font">${fmtShort(days[0])} – ${fmtShort(days[6])}</b>
+    <button class="icon-btn" data-a="wk" data-v="7" aria-label="Sonraki hafta">›</button></div>
+  <div class="daystrip mt">${days.map((k) => `<button data-a="pday" data-k="${k}" class="${k === sel ? "on" : ""} ${k === today ? "today" : ""}"><span>${DAYS[wday(k)]}</span><b>${parseKey(k).getDate()}</b><em>${dots(k)}</em></button>`).join("")}</div>
+  ${sel !== today ? `<button class="btn sm ghost mt" data-a="pday" data-k="${today}">Bugüne dön</button>` : ""}
+  <div class="section-title"><h2>${sel === today ? "Bugün" : fmtDate(sel)}</h2></div>
+  ${agenda || `<div class="card empty">Bu gün için bir şey yok.</div>`}`;
+}
+function planSchool() {
+  const sc = S.school, k = dkey();
+  const courses = sc.courses.map((c) => {
+    const abs = absences(sc, c), lim = absLimitOf(c);
+    return `<button class="quest" data-a="course-edit" data-id="${c.id}" style="width:100%;text-align:left;color:var(--ink)"><div class="bar" style="background:${c.color}"></div>
+      <div class="grow"><div class="t">${esc(c.name)}</div><div class="meta"><span>${esc(c.code || "")}</span><span>${(c.slots || []).map((s) => `${DAYS[s.d]} ${s.s}–${s.e}`).join(", ")}</span></div>
+      ${c.attend === false ? `<div class="tiny muted" style="margin-top:6px">${esc(c.note || "Devamdan muaf")}</div>` : `<div style="margin-top:8px">${xpBlocks(Math.min(100, Math.round((abs / Math.max(1, lim)) * 100)), Math.min(14, Math.max(4, lim)), "thin " + (lim - abs <= 1 ? "warn" : ""))}<div class="tiny ${lim - abs <= 1 ? "red" : "muted"}" style="margin-top:4px">Devamsızlık ${abs} / ${lim} · ${Math.max(0, lim - abs)} hakkın kaldı</div></div>`}</div><span class="muted">›</span></button>`;
+  }).join("");
+  const up = upcomingExams(sc, k, { withOptional: true });
+  const missingFinal = sc.courses.filter((c) => !sc.exams.some((e) => e.courseId === c.id && e.kind === "final"));
+  const exams = up.map((e) => `<button class="quest" data-a="exam-edit" data-id="${e.id}" style="width:100%;text-align:left;color:var(--ink);${e.optional ? "opacity:.6" : ""}"><div class="bar" style="background:${e.optional ? "var(--line2)" : "var(--warn)"}"></div>
+    <div style="width:56px;flex:none;text-align:center"><div class="px-font" style="font-size:22px;font-weight:700">${daysUntil(e.date)}</div><div class="tiny muted">gün</div></div>
+    <div class="grow"><div class="t">${esc(examTitle(sc, e))}</div><div class="meta"><span>${fmtShort(e.date)} ${DAYS[wday(e.date)]} · ${e.time}</span>${e.room ? `<span>${esc(e.room)}</span>` : ""}${e.optional ? "<span>Gerekirse</span>" : +e.prep ? `<span>${e.prep} gün önceden hazırlık</span>` : ""}</div></div><span class="muted">›</span></button>`).join("");
+  return `${!sc.courses.length && isRidvan() ? `<div class="card mt accent"><b class="px-font" style="font-size:16px">Ders programın hazır</b><p class="small muted" style="margin:6px 0 10px">DEÜ EEE 2026 Güz: 4 ders (EMT'nin pazartesi 16:10 saati, Türk Dili muafiyeti dahil), final ve bütünleme tarihleri, sınav hazırlık görevleri.</p><button class="btn block" data-a="school-preset">Programımı yükle</button></div>` : ""}
+  <div class="section-title"><h2>Derslerim</h2><button class="btn sm ghost" data-a="course-new">＋ Ders</button></div>
+  ${courses || `<div class="card small muted">Henüz ders yok.</div>`}
+  <div class="section-title"><h2>Sınavlar</h2><button class="btn sm ghost" data-a="exam-new">＋ Sınav</button></div>
+  ${missingFinal.length ? `<div class="note">${missingFinal.map((c) => esc(c.code || c.name)).join(", ")} için final tarihi yok. <button class="btn sm ghost" data-a="exam-new" data-c="${missingFinal[0].id}" style="margin-left:4px">Ekle</button></div>` : ""}
+  ${exams || `<div class="card small muted">Yaklaşan sınav yok.</div>`}
+  <div class="section-title"><h2>Dönem</h2><button class="btn sm ghost" data-a="term-edit">Düzenle</button></div>
+  <div class="card small">${sc.term.start ? `Dersler: <b>${fmtShort(sc.term.start)}</b> – <b>${fmtShort(sc.term.end || sc.term.start)}</b>` : "Dönem tarihleri girilmedi"}${(sc.term.holidays || []).length ? `<div class="tiny muted" style="margin-top:4px">Tatil: ${sc.term.holidays.map((h) => `${fmtShort(h.date)} ${esc(h.label)}`).join(", ")}</div>` : ""}
+  <div class="tiny muted" style="margin-top:6px">Devamsızlık hakkı varsayılan olarak %30 (14 hafta) hesaplanır; dersin hocasına göre düzenleyebilirsin.</div></div>`;
+}
+
+function courseForm() {
+  const n = +F.slotN || 0;
+  return `<div class="row between"><h2>${F.id ? "Dersi düzenle" : "Yeni ders"}</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <div class="row"><label class="f" style="width:120px"><span>Kod</span>${inp("code", "text", "EED 2008")}</label><label class="f grow"><span>Ders adı</span>${inp("name", "text", "Electromagnetic Theory")}</label></div>
+  <label class="f"><span>Renk</span><div class="swatches">${COURSE_COLORS.map((c) => `<button data-a="seg" data-k="color" data-v="${c}" class="${F.color === c ? "on" : ""}" style="background:${c}" aria-label="Renk"></button>`).join("")}</div></label>
+  <label class="f"><span>Devam</span>${seg("attend", [["1", "Derse gidiyorum"], ["0", "Muafım / gitmiyorum"]], F.attend)}</label>
+  ${F.attend === "1" ? `<div class="row"><label class="f grow"><span>Devamsızlık hakkı</span>${inp("absLimit", "number", "varsayılan")}</label><label class="f grow"><span>Şimdiye kadarki devamsızlık</span>${inp("absBase", "number", "0")}</label></div>` : ""}
+  <div class="label mt2">Ders saatleri</div>
+  ${Array.from({ length: n }, (_, i) => `<div class="card mt" style="padding:10px">
+    <div class="seg days">${DAYS.map((d, j) => `<button data-a="seg" data-k="s${i}d" data-v="${j}" class="${String(F["s" + i + "d"]) === String(j) ? "on" : ""}">${d}</button>`).join("")}</div>
+    <div class="row" style="margin-top:8px">${inp("s" + i + "s", "time")}<span class="muted">–</span>${inp("s" + i + "e", "time")}</div>
+    <div class="row" style="margin-top:8px"><div class="grow">${inp("s" + i + "r", "text", "Derslik")}</div><button class="btn sm danger" data-a="slot-del" data-i="${i}">Sil</button></div></div>`).join("")}
+  <button class="btn ghost block mt" data-a="slot-add">＋ Saat ekle</button>
+  <button class="btn block mt2" data-a="course-save">Kaydet</button>
+  ${F.id ? `<button class="btn danger block mt" data-a="course-del">Dersi sil</button>` : ""}<div style="height:16px"></div>`;
+}
+function examForm() {
+  return `<div class="row between"><h2>${F.id ? "Sınavı düzenle" : "Yeni sınav"}</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <label class="f"><span>Ders</span>${sel("courseId", S.school.courses.map((c) => [c.id, `${c.code ? c.code + " · " : ""}${c.name}`]))}</label>
+  <label class="f"><span>Tür</span><div class="seg grid4">${Object.entries(EXAM_KINDS).map(([k, l]) => `<button data-a="seg" data-k="kind" data-v="${k}" class="${F.kind === k ? "on" : ""}">${l}</button>`).join("")}</div></label>
+  <div class="row"><label class="f grow"><span>Tarih</span>${inp("date", "date")}</label><label class="f grow"><span>Saat</span>${inp("time", "time")}</label></div>
+  <label class="f"><span>Yer</span>${inp("room", "text", "Derslik")}</label>
+  <label class="f"><span>Kaç gün önceden hazırlık görevi gelsin?</span>${seg("prep", [["0", "Yok"], ["7", "7 gün"], ["10", "10 gün"], ["14", "14 gün"]], F.prep)}</label>
+  <label class="f"><span>Kesin mi?</span>${seg("optional", [["0", "Kesin"], ["1", "Gerekirse (bütünleme)"]], F.optional)}</label>
+  <button class="btn block mt2" data-a="exam-save">Kaydet</button>
+  ${F.id ? `<button class="btn danger block mt" data-a="exam-del">Sınavı sil</button>` : ""}<div style="height:16px"></div>`;
+}
+function termForm() {
+  return `<h2>Dönem</h2>
+  <div class="row"><label class="f grow"><span>Derslerin başlangıcı</span>${inp("start", "date")}</label><label class="f grow"><span>Derslerin bitişi</span>${inp("end", "date")}</label></div>
+  <p class="tiny muted">Bu tarihler dışında ders hatırlatması gelmez. Resmî tatiller ders günlerinden düşülür.</p>
+  <button class="btn block mt2" data-a="term-save">Kaydet</button>`;
+}
+
 /* ---------- Karşılama ---------- */
 function renderOnboarding() {
   const st = UI.onbStep;
@@ -761,6 +924,7 @@ function renderToday() {
   ${nudge}
   ${focusCard}
   ${workoutCard}
+  ${todaySchool()}
   <div class="section-title"><h2>Bugün</h2><span class="small muted"><b class="${doneCount === ds.s && ds.s ? "green" : ""}">${doneCount}</b>/${ds.s}</span></div>
   ${ds.s ? `<div class="daybar" style="margin:-4px 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}
   ${sorted.length ? sorted.map((t) => questHtml(t, comp[t.id])).join("") : `<div class="card empty"><div class="e">🗡️</div>Bugün için görev yok.<br><button class="btn sm mt" data-a="add-task">+ Görev ekle</button></div>`}
@@ -785,6 +949,13 @@ const focusXp = (min) => Math.round(min * 0.6);
 
 /* ---------- Görevler ---------- */
 function renderTasks() {
+  UI.planTab ||= "hafta";
+  const tabs = [["hafta", "Hafta"], ["gorev", "Görevler"], ["okul", "Okul"]];
+  return `<div class="topbar"><h1>Plan</h1><button class="icon-btn" data-a="add-task" aria-label="Görev ekle">＋</button></div>
+    <div class="seg">${tabs.map(([k, l]) => `<button data-a="ptab" data-v="${k}" class="${UI.planTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    ${UI.planTab === "hafta" ? planWeek() : UI.planTab === "okul" ? planSchool() : planTasks()}`;
+}
+function planTasks() {
   const active = S.tasks.filter((t) => !t.deletedAt);
   const group = (type, title) => {
     const list = active.filter((t) => t.type === type && !(type === "once" && t.doneAt));
@@ -797,15 +968,13 @@ function renderTasks() {
         <span class="muted">›</span></div>`).join("");
   };
   const doneOnce = active.filter((t) => t.type === "once" && t.doneAt).length;
-  return `<div class="topbar"><h1>Plan</h1><button class="icon-btn" data-a="add-task" aria-label="Görev ekle">＋</button></div>
-    <p class="muted small" style="margin-top:-6px">Görevlerini buradan düzenle. Bugün ekranında tamamla.</p>
-    ${active.length ? group("daily", "Her gün") + group("weekly", "Belirli günler") + group("once", "Tek seferlik") : `<div class="card empty mt"><div class="e">🗡️</div>Henüz görev yok.</div>`}
+  return `${active.length ? group("daily", "Her gün") + group("weekly", "Belirli günler") + group("range", "Sınav hazırlığı") + group("once", "Tek seferlik") : `<div class="card empty mt"><div class="e">🗡️</div>Henüz görev yok.</div>`}
     ${doneOnce ? `<p class="small muted center mt2">${doneOnce} tek seferlik görev tamamlandı ✓</p>` : ""}
     <div class="section-title"><h2>Sorumluluklar</h2><button class="btn sm ghost" data-a="chore-new">＋ Ekle</button></div>
     ${S.chores.length ? S.chores.map((c) => choreRow(c)).join("") : `<div class="card small muted">Çamaşır, temizlik, fatura gibi tekrar eden işler burada ihtiyaç barı olarak durur.</div>`}
     `;
 }
-const schedText = (t) => t.type === "daily" ? "Her gün" : t.type === "weekly" ? (t.days || []).sort().map((d) => DAYS[d]).join(", ") : fmtDate(t.date).split(" ").slice(0, 2).join(" ");
+const schedText = (t) => t.type === "daily" ? "Her gün" : t.type === "weekly" ? (t.days || []).sort().map((d) => DAYS[d]).join(", ") : t.type === "range" ? `${fmtShort(t.from)} – ${fmtShort(t.to)}` : fmtDate(t.date).split(" ").slice(0, 2).join(" ");
 
 function taskForm() {
   const isEdit = !!F.id;
@@ -815,7 +984,7 @@ function taskForm() {
   <label class="f"><span>Kategori</span><div class="seg grid4">${Object.entries(CATS).map(([k, c]) => `<button data-a="seg" data-k="cat" data-v="${k}" class="${F.cat === k ? "on" : ""}">${c.icon} ${c.label}</button>`).join("")}</div></label>
   ${S.me?.goals?.length ? `<label class="f"><span>Bir hedefine hizmet ediyor mu? (×1.25 XP)</span>${seg("goal", [["", "Hayır"], ...S.me.goals.map((g) => [g.id, g.title.length > 18 ? g.title.slice(0, 17) + "…" : g.title])], F.goal || "")}</label>` : ""}
   <label class="f"><span>Zorluk</span>${seg("diff", Object.entries(DIFFS).map(([k, d]) => [k, `${d.label} · ${d.xp}`]), F.diff)}</label>
-  <label class="f"><span>Tekrar</span>${seg("type", [["daily", "Her gün"], ["weekly", "Belirli günler"], ["once", "Tek sefer"]], F.type)}</label>
+  ${F.type === "range" ? `<div class="note mt">Sınav hazırlık görevi: ${fmtShort(F.from)} – ${fmtShort(F.to)} arası her gün. Tarihleri sınavdan değiştirebilirsin.</div>` : `<label class="f"><span>Tekrar</span>${seg("type", [["daily", "Her gün"], ["weekly", "Belirli günler"], ["once", "Tek sefer"]], F.type)}</label>`}
   ${F.type === "weekly" ? `<label class="f"><span>Günler</span>${daysSeg("days", F.days)}</label>` : ""}
   ${F.type === "once" ? `<label class="f"><span>Tarih</span>${inp("date", "date")}</label>` : ""}
   <label class="f"><span>Saat (isteğe bağlı)</span>${inp("time", "time")}</label>
@@ -997,7 +1166,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.1.3</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.2</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -1119,6 +1288,7 @@ const A = {
     if (!String(F.title || "").trim()) return toast("Görev adı yaz");
     if (F.type === "weekly" && !F.days.length) return toast("En az bir gün seç");
     const data = { title: cap(F.title), icon: F.icon, cat: F.cat, diff: +F.diff, type: F.type, days: F.type === "weekly" ? F.days : [], date: F.type === "once" ? F.date || dkey() : null, time: F.time || "", goal: F.goal || null };
+    if (F.type === "range") { data.from = F.from; data.to = F.to; data.examId = F.examId; }
     if (F.id) Object.assign(S.tasks.find((x) => x.id === F.id), data);
     else S.tasks.push({ id: uid(), createdAt: dkey(), ...data });
     save(); closeSheet(); render(); toast(F.id ? "Kaydedildi" : "Görev eklendi 🗡️");
@@ -1356,6 +1526,69 @@ const A = {
       save(); applyTheme(S.prefs); rerenderSheet(); render(); toast("Konum kaydedildi");
     }, () => { el.disabled = false; toast("Konum alınamadı, İzmir kullanılıyor"); }, { timeout: 10000, maximumAge: 864e5 });
   },
+  ptab: (el) => { UI.planTab = el.dataset.v; render(); },
+  wk: (el) => { UI.weekStart = addDaysK(UI.weekStart, +el.dataset.v); UI.planDay = UI.weekStart; render(); },
+  pday: (el) => { UI.planDay = el.dataset.k; UI.weekStart = addDaysK(el.dataset.k, -wday(el.dataset.k)); render(); },
+  att: (el) => {
+    const key = el.dataset.k, v = el.dataset.v;
+    S.school.att[key] = v;
+    if (v === "gittim") { addStat("zihin", 15); grant(15, 8, "Derste"); } else save();
+    render();
+  },
+  "att-clear": (el) => {
+    const key = el.dataset.k;
+    if (S.school.att[key] === "gittim") { S.xp = Math.max(0, S.xp - 15); S.gold = Math.max(0, S.gold - 8); addStat("zihin", -15); }
+    delete S.school.att[key];
+    save(); render();
+  },
+  "school-preset": () => {
+    S.school = Object.assign(freshSchool(), JSON.parse(JSON.stringify(PRESET_DEU_RIDVAN)));
+    syncPrepTasks(); save(); render(); confetti();
+    toast("Ders programın ve sınavların yüklendi");
+  },
+  "course-new": () => { F = { code: "", name: "", color: COURSE_COLORS[S.school.courses.length % COURSE_COLORS.length], attend: "1", absLimit: "", absBase: "0", slotN: 1, s0d: "0", s0s: "09:00", s0e: "10:40", s0r: "" }; openSheet(courseForm, true); },
+  "course-edit": (el) => {
+    const c = S.school.courses.find((x) => x.id === el.dataset.id);
+    F = { id: c.id, code: c.code, name: c.name, color: c.color, attend: c.attend === false ? "0" : "1", absLimit: c.absLimit ?? "", absBase: String(c.absBase || 0), note: c.note, slotN: (c.slots || []).length };
+    (c.slots || []).forEach((sl, i) => Object.assign(F, { ["s" + i + "d"]: String(sl.d), ["s" + i + "s"]: sl.s, ["s" + i + "e"]: sl.e, ["s" + i + "r"]: sl.room || "" }));
+    openSheet(courseForm, true);
+  },
+  "slot-add": () => { const i = +F.slotN || 0; Object.assign(F, { slotN: i + 1, ["s" + i + "d"]: "0", ["s" + i + "s"]: "09:00", ["s" + i + "e"]: "10:40", ["s" + i + "r"]: "" }); rerenderSheet(); },
+  "slot-del": (el) => {
+    const i = +el.dataset.i, n = +F.slotN;
+    for (let j = i; j < n - 1; j++) for (const f of ["d", "s", "e", "r"]) F["s" + j + f] = F["s" + (j + 1) + f];
+    F.slotN = n - 1; rerenderSheet();
+  },
+  "course-save": () => {
+    if (!String(F.name || "").trim()) return toast("Ders adını yaz");
+    const slots = Array.from({ length: +F.slotN || 0 }, (_, i) => ({ d: +F["s" + i + "d"], s: F["s" + i + "s"] || "09:00", e: F["s" + i + "e"] || "10:00", room: cap(F["s" + i + "r"] || "") }));
+    const data = { code: String(F.code || "").trim().toLocaleUpperCase("tr-TR"), name: cap(F.name), color: F.color, attend: F.attend !== "0", absLimit: F.absLimit === "" ? null : +F.absLimit, absBase: +F.absBase || 0, slots, note: F.note };
+    if (F.id) Object.assign(S.school.courses.find((x) => x.id === F.id), data);
+    else S.school.courses.push({ id: uid(), ...data });
+    syncPrepTasks(); save(); closeSheet(); render();
+  },
+  "course-del": () => {
+    if (!confirm("Ders ve sınavları silinsin mi?")) return;
+    S.school.courses = S.school.courses.filter((x) => x.id !== F.id);
+    S.school.exams = S.school.exams.filter((e) => e.courseId !== F.id);
+    syncPrepTasks(); save(); closeSheet(); render();
+  },
+  "exam-new": (el) => {
+    if (!S.school.courses.length) return toast("Önce bir ders ekle");
+    F = { courseId: el?.dataset?.c || S.school.courses[0].id, kind: "final", date: addDaysK(dkey(), 14), time: "09:00", room: "", prep: "14", optional: "0" };
+    openSheet(examForm, true);
+  },
+  "exam-edit": (el) => { const e = S.school.exams.find((x) => x.id === el.dataset.id); F = { ...e, prep: String(e.prep || 0), optional: e.optional ? "1" : "0" }; openSheet(examForm, true); },
+  "exam-save": () => {
+    if (!F.date) return toast("Tarih seç");
+    const data = { courseId: F.courseId, kind: F.kind, date: F.date, time: F.time || "09:00", room: cap(F.room || ""), prep: +F.prep || 0, optional: F.optional === "1" };
+    if (F.id) Object.assign(S.school.exams.find((x) => x.id === F.id), data);
+    else S.school.exams.push({ id: uid(), ...data });
+    syncPrepTasks(); save(); closeSheet(); render();
+  },
+  "exam-del": () => { if (!confirm("Sınav silinsin mi?")) return; S.school.exams = S.school.exams.filter((x) => x.id !== F.id); syncPrepTasks(); save(); closeSheet(); render(); },
+  "term-edit": () => { F = { start: S.school.term.start || "", end: S.school.term.end || "" }; openSheet(termForm); },
+  "term-save": () => { S.school.term.start = F.start || null; S.school.term.end = F.end || null; save(); closeSheet(); render(); },
   "persona-open": () => {
     F = S.meDraft ? { ...S.meDraft } : S.me?.answers ? { ...S.me.answers } : personaDefaults();
     UI.pq = S.meDraft?._p || 0;

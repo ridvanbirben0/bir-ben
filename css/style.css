@@ -340,3 +340,12 @@ select { background-image: none; }
 .likeseg button.on.hate { background: var(--warn); border-color: var(--warn); color: #101319; }
 [data-theme="light"] .likeseg button.on.like, [data-theme="light"] .likeseg button.on.hate { color: #fbf6ea; }
 button, a, [data-a] { touch-action: manipulation; }
+.daystrip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.daystrip button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 6px; border-radius: var(--r); background: var(--surf); border: 2px solid var(--line); color: var(--muted); min-height: 64px; }
+.daystrip button span { font-family: var(--px); font-size: 11px; }
+.daystrip button b { font-family: var(--px); font-size: 18px; color: var(--ink); }
+.daystrip button em { display: flex; gap: 3px; height: 6px; }
+.daystrip button em i { width: 6px; height: 6px; display: block; }
+.daystrip button.today { border-color: var(--line2); }
+.daystrip button.today b { color: var(--acc); }
+.daystrip button.on { border-color: var(--acc); background: var(--surf2); box-shadow: inset 0 -3px 0 var(--acc); }

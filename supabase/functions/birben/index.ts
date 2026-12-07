@@ -93,6 +93,7 @@ function todayInfo(st: any, day: string) {
     if (t.type === "daily") return true;
     if (t.type === "weekly") return (t.days || []).includes(wday(day));
     if (t.type === "once") return t.date === day || (t.date < day && !t.doneAt);
+    if (t.type === "range") return day >= (t as Task & { from: string }).from && day <= (t as Task & { to: string }).to;
     return false;
   });
   const comp = (st.completions || {})[day] || {};
@@ -107,6 +108,39 @@ function todayInfo(st: any, day: string) {
 const NOTIFY_DEFAULTS = { morning: "08:30", evening: "21:00", morningOn: true, eveningOn: true, ig: { enabled: true, start: "12:00", end: "15:00", limit: 20 } };
 // deno-lint-ignore no-explicit-any
 const settingsOf = (st: any) => ({ ...NOTIFY_DEFAULTS, ...(st.notify || {}), ig: { ...NOTIFY_DEFAULTS.ig, ...(st.notify?.ig || {}) } });
+
+/* ---------- okul & sorumluluklar ---------- */
+const addDay = (k: string, n: number) => { const [y, m, d] = k.split("-").map(Number); const x = new Date(Date.UTC(y, m - 1, d + n)); return x.toISOString().slice(0, 10); };
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+// deno-lint-ignore no-explicit-any
+function classesToday(st: any, day: string) {
+  const sc = st.school;
+  if (!sc?.courses?.length) return [];
+  const t = sc.term || {};
+  if ((t.start && day < t.start) || (t.end && day > t.end) || (t.holidays || []).some((h: { date: string }) => h.date === day)) return [];
+  const out: { name: string; room: string; s: string; key: string; attend: boolean; att?: string }[] = [];
+  for (const c of sc.courses) for (const sl of c.slots || []) if (sl.d === wday(day)) {
+    const key = `${day}|${c.id}|${sl.s}`;
+    out.push({ name: c.name, room: sl.room || "", s: sl.s, key, attend: c.attend !== false, att: sc.att?.[key] });
+  }
+  return out.sort((a, b) => toMin(a.s) - toMin(b.s));
+}
+// deno-lint-ignore no-explicit-any
+function examsAhead(st: any, day: string, within: number) {
+  const sc = st.school;
+  // deno-lint-ignore no-explicit-any
+  return (sc?.exams || []).filter((e: any) => !e.optional && e.date >= day && daysBetween(day, e.date) <= within)
+    // deno-lint-ignore no-explicit-any
+    .map((e: any) => ({ ...e, name: (sc.courses.find((c: any) => c.id === e.courseId) || {}).name || "Sınav", left: daysBetween(day, e.date) }))
+    // deno-lint-ignore no-explicit-any
+    .sort((a: any, b: any) => a.date.localeCompare(b.date));
+}
+const KIND: Record<string, string> = { vize: "vize", final: "final", but: "bütünleme", quiz: "quiz", proje: "proje teslimi" };
+// deno-lint-ignore no-explicit-any
+function overdueChores(st: any, day: string) {
+  // deno-lint-ignore no-explicit-any
+  return (st.chores || []).filter((c: any) => c.last && daysBetween(c.last, day) > c.every).map((c: any) => c.name);
+}
 
 /* ---------- dakikalık iş ---------- */
 async function tick() {
@@ -128,10 +162,30 @@ async function tick() {
     const name = st.profile?.name ? `, ${st.profile.name}` : "";
     const info = todayInfo(st, t.day);
     const inWin = (hm: string) => t.min >= toMin(hm) && t.min < toMin(hm) + 30;
+    const cls = classesToday(st, t.day);
+    // dersten 15 dk önce
+    for (const c of cls) {
+      if (!c.attend || c.att === "gitmeyecegim") continue;
+      const m = toMin(c.s);
+      if (t.min >= m - 15 && t.min < m - 5 && await once(row.user_id, "class:" + c.key, t.day)) {
+        await sendTo(row.user_id, { title: `📚 ${m - t.min} dk sonra: ${c.name}`, body: `${c.s}${c.room ? " · " + c.room : ""}. Gittiysen uygulamada "Gittim" de, +15 XP.`, tag: "class" }, "class");
+      }
+    }
+    // sınavdan önceki akşam 20:00
+    for (const e of examsAhead(st, t.day, 1).filter((e: { left: number }) => e.left === 1)) {
+      if (inWin("20:00") && await once(row.user_id, "exam:" + e.id, t.day)) {
+        await sendTo(row.user_id, { title: `📝 Yarın ${e.time}: ${e.name} ${KIND[e.kind] || "sınavı"}`, body: `${e.room ? e.room + ". " : ""}Son tekrarını yap ve erken yat. Başarılar!`, tag: "exam" }, "exam");
+      }
+    }
     if (cfg.morningOn && inWin(cfg.morning) && await once(row.user_id, "morning", t.day)) {
       const parts = [`Bugün ${info.tasks.length} görevin var.`];
+      const goCls = cls.filter((c) => c.attend && c.att !== "gitmeyecegim");
+      if (goCls.length) parts.push(`📚 Dersler: ${goCls.map((c) => `${c.s} ${c.name}`).join(", ")}.`);
       if (info.workout) parts.push(`🏋️ Antrenman günü: ${info.workout}.`);
-      parts.push("Hadi ilkini şimdi bitir!");
+      const ex = examsAhead(st, t.day, 7)[0];
+      if (ex) parts.push(ex.left === 0 ? `📝 Bugün ${ex.time} ${ex.name} ${KIND[ex.kind]}!` : `📝 ${ex.name} ${KIND[ex.kind]}: ${ex.left} gün.`);
+      const late = overdueChores(st, t.day);
+      if (late.length) parts.push(`🧺 Geciken: ${late.slice(0, 3).join(", ")}.`);
       await sendTo(row.user_id, { title: `☀️ Günaydın${name}!`, body: parts.join(" "), tag: "morning" }, "morning");
     }
     if (cfg.eveningOn && inWin(cfg.evening) && info.total > 0 && await once(row.user_id, "evening", t.day)) {
