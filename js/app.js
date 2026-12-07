@@ -1,6 +1,7 @@
 // Bir Ben — disiplin & gelişim uygulaması (v1)
 import {
   EX, GOALS, LEVEL_NAMES, WARMUP, assessLevel, generateProgram, exName, loadLabel, targetText, applyProgression,
+  ENERGY, alternatives, planFor, buildSession, pace, runXp, weekStartK, weekKm,
 } from "./fitness.js";
 import { PAL, applyTheme, currentTheme, greeting, sunText, DEFAULT_PLACE } from "./theme.js";
 import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, BEARD_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, GLASSES, HATS, OUTFITS, DEFAULT_AVATAR, PRESET_RIDVAN, normalizeAvatar, outfitFor } from "./avatar.js";
@@ -113,7 +114,7 @@ const fresh = () => ({
   stats: { tasksDone: 0, bestStreak: 0, perfectDays: 0, workouts: 0, focusSessions: 0, focusMin: 0, rewardsClaimed: 0, perfectDates: {} },
   levelLog: [],
   focus: null,
-  fitness: { tests: [], program: null, sessions: [], active: null },
+  fitness: { tests: [], program: null, sessions: [], active: null, runs: [], runGoal: 0, runBonus: {} },
   meta: { updatedAt: 0, syncedUser: null, lastRoll: null, shieldAt: null },
   school: freshSchool(),
   free: null,
@@ -128,6 +129,7 @@ function normalize(raw) {
   const o = Object.assign(f, raw || {});
   o.stats = Object.assign(fresh().stats, o.stats);
   o.fitness = Object.assign(fresh().fitness, o.fitness);
+  o.fitness.runs ||= []; o.fitness.runBonus ||= {};
   o.meta = Object.assign(fresh().meta, o.meta);
   o.notify = Object.assign(fresh().notify, o.notify);
   o.prefs = Object.assign(fresh().prefs, o.prefs);
@@ -1322,8 +1324,21 @@ async function pullInbox() {
   inboxBusy = true;
   try {
     const r = await fn("inbox", {});
-    const evs = (r?.events || []).map((e) => ({ kind: e.kind, at: Date.parse(e.at) }));
-    if (!evs.length) return;
+    const all = (r?.events || []).map((e) => ({ kind: e.kind, at: Date.parse(e.at) }));
+    if (!all.length) return;
+    // NRC koşuları: günün son toplamı geçerli
+    const runs = all.filter((e) => e.kind.startsWith("run:"));
+    const evs = all.filter((e) => !e.kind.startsWith("run:"));
+    const perDay = {};
+    for (const e of runs) perDay[dkey(new Date(e.at))] = parseFloat(e.kind.slice(4));
+    for (const [d, km0] of Object.entries(perDay)) {
+      const km = Math.round(km0 * 100) / 100;
+      if (!(km >= 0.2)) continue;
+      let rr = S.fitness.runs.find((x) => x.src === "nrc" && x.date === d), prev = 0;
+      if (rr) { if (rr.km === km) continue; prev = rr.xp || 0; rr.km = km; } else { rr = { id: uid(), date: d, km, min: 0, src: "nrc" }; S.fitness.runs.push(rr); }
+      runCommit(rr, prev); toast(`📲 NRC koşusu: ${km.toFixed(2)} km`);
+    }
+    if (!evs.length) { if (!sheetFn) render(); return; }
     healthEnsure();
     const { changed, done } = applyEvents(S.health, evs);
     if (done) { sleepFinish(done, "kestirme"); toast(`📲 Uyku kaydedildi: ${durText(sleepMin(S.health.sleep.log[done]))}`); }
@@ -1358,6 +1373,7 @@ function fitSpor() {
       <h2 style="margin-top:4px">${done ? "Sıradaki: " : ""}${esc(next.name)}</h2>
       <div class="small muted">${next.exercises.map((e) => exName(e.key, p)).join(" · ")}</div>
       <button class="btn block mt ${done || !isTrainingDay(k) ? "ghost" : "gold"}" data-a="start-workout">${done ? "Ekstra antrenman yap" : isTrainingDay(k) ? "Antrenmanı başlat 🔥" : "Yine de antrenman yap"}</button></div>`}
+  ${runCard()}
   ${daysSince >= 35 ? `<div class="card mt" style="border-color:rgba(34,211,238,.5)"><b>📈 Yeniden test zamanı</b><div class="small muted">Son testin ${daysSince} gün önceydi. Gelişimini ölç, programını güncelleyelim.</div><button class="btn sm cyan mt" data-a="fit-test">Testi yap</button></div>` : ""}
   <div class="section-title"><h2>Programın</h2><span class="small muted">${LEVEL_NAMES[p.level]} · ${p.days.map((d) => DAYS[d]).join(", ")}</span></div>
   ${p.workouts.map((w, i) => `<div class="card" style="margin-bottom:10px">
@@ -1404,7 +1420,94 @@ function testForm() {
   <div style="height:20px"></div>`;
 }
 
+/* ---------- Spor 2.0 ---------- */
+function precheckForm() {
+  const p = S.fitness.program, w = p.workouts[p.next % p.workouts.length];
+  const prev = buildSession(p, w, { energy: F.energy, pain: F.pain, minutes: +F.min });
+  const chronic = Object.keys(p.injuries || {});
+  return `<div class="row between"><div><div class="label">Antrenman öncesi · 20 sn</div><h2 style="margin-top:4px">${esc(w.name)}</h2></div><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <label class="f"><span>Enerjin nasıl?</span>${seg("energy", Object.entries(ENERGY), F.energy)}</label>
+  <label class="f"><span>Bugün ağrıyan bir yer var mı?</span><div class="seg grid4">${Object.entries(INJURY_REGIONS).map(([r, l]) => `<button data-a="pain-t" data-v="${r}" class="${F.pain.includes(r) ? "on" : ""}">${l}</button>`).join("")}</div></label>
+  ${chronic.length ? `<p class="tiny muted" style="margin:-4px 0 8px">Programın zaten ${chronic.map((r) => INJURY_REGIONS[r].toLowerCase()).join(", ")} için ayarlı.</p>` : ""}
+  <label class="f"><span>Ne kadar vaktin var?</span>${seg("min", [["20", "20 dk"], ["30", "30 dk"], ["45", "45 dk"], ["60", "60 dk"]], F.min)}</label>
+  <div class="card mt"><div class="label">Bugünkü antrenman</div>
+    <ul class="list-plain mt" style="margin-top:6px">${prev.ex.map((e) => `<li class="row between small"><span>${e.from ? "↔ " : ""}${exName(e.key, p)}</span><span class="muted">${targetText(e)}</span></li>`).join("")}</ul>
+    ${prev.notes.length ? `<div class="note mt">${prev.notes.map(esc).join("<br>")}</div>` : ""}</div>
+  ${F.pain.length ? `<p class="tiny muted mt">Keskin, batıcı ya da şişlikli bir ağrıysa bugün dinlen; zorlamak iyileşmeyi uzatır. Geçmiyorsa bir doktora göster.</p>` : ""}
+  <button class="btn block gold mt2" data-a="pre-go">Başla 🔥</button>
+  ${F.pain.length || F.energy === "yorgun" ? `<button class="btn ghost block mt" data-a="pre-rest">Bugün dinleneceğim</button>` : ""}<div style="height:12px"></div>`;
+}
+function swapView() {
+  const a = S.fitness.active, p = S.fitness.program, i = F.swapI, le = a.ex[i];
+  const cur = le.plan.key, regions = [...(a.pain || []), ...Object.keys(p.injuries || {})];
+  const alts = alternatives(cur, regions, a.ex.map((x) => x.plan.key));
+  return `<div class="row between"><h2>↔ Hareketi değiştir</h2><button class="icon-btn" data-a="swap-back">✕</button></div>
+  <p class="small muted">${esc(exName(cur, p))} yerine aynı kas grubundan:</p>
+  ${alts.length ? alts.map((k) => `<button class="starter" data-a="swap-do" data-v="${k}" style="width:100%;text-align:left"><div class="grow"><b>${esc(exName(k, p))}</b><div class="tiny muted">${esc(EX[k].tip)}</div></div><span class="muted" style="font-size:20px">›</span></button>`).join("") : `<div class="card small muted">Bu grupta, ağrıyan bölgeni zorlamayan başka hareket kalmadı. Bu hareketi atlayabilirsin.</div>`}
+  <button class="btn ghost block mt2" data-a="swap-skip">Bu hareketi bugün atla</button><div style="height:12px"></div>`;
+}
+
+function runCard() {
+  const fit = S.fitness, k = dkey(), goal = +fit.runGoal || 0, km = weekKm(fit.runs, k);
+  const recent = [...fit.runs].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4);
+  const pct = goal ? Math.min(100, Math.round((km / goal) * 100)) : 0;
+  return `<div class="section-title"><h2>Koşu</h2><span class="small muted">bu hafta</span></div>
+  <div class="card">
+    <div class="row between"><div class="px-font" style="font-size:28px;font-weight:700">${km.toFixed(1)}<span class="small muted"> ${goal ? `/ ${goal}` : ""} km</span></div>
+      ${goal && km >= goal ? `<span class="pill green">Hedef ✓</span>` : goal ? `<span class="tiny muted">${(goal - km).toFixed(1)} km kaldı</span>` : `<button class="btn sm ghost" data-a="run-goal">Hedef koy</button>`}</div>
+    ${goal ? `<div class="progress-mini mt"><div style="width:${pct}%"></div></div>` : ""}
+    ${recent.length ? `<ul class="list-plain mt" style="margin-top:10px">${recent.map((r) => `<li class="row between small" data-a="run-edit" data-id="${r.id}"><span><b>${(+r.km).toFixed(2)} km</b>${r.min ? ` · ${r.min} dk · ${pace(r.min, r.km)}` : ""}<br><span class="muted">${fmtDate(r.date).split(" ").slice(0, 3).join(" ")}${r.src === "nrc" ? " · 📲 NRC" : ""}</span></span><span class="xp-tag">+${r.xp} XP</span></li>`).join("")}</ul>` : `<p class="small muted" style="margin:8px 0 0">Nike Run Club koşuların Apple Sağlık üzerinden buraya otomatik gelebilir.</p>`}
+    <div class="row mt"><button class="btn sm grow" data-a="run-new">＋ Koşu</button><button class="btn sm ghost grow" data-a="run-nrc">📲 NRC bağla</button>${goal ? `<button class="btn sm ghost" data-a="run-goal">🎯</button>` : ""}</div>
+  </div>`;
+}
+function runForm() {
+  return `<div class="row between"><h2>${F.id ? "Koşuyu düzenle" : "Koşu ekle"}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <div class="row"><label class="f grow"><span>Mesafe (km)</span>${inp("km", "text", "5,0", 'inputmode="decimal"')}</label><label class="f grow"><span>Süre (dk, isteğe bağlı)</span>${inp("min", "number", "30")}</label></div>
+  <label class="f"><span>Tarih</span>${inp("date", "date")}</label>
+  ${F.km && F.min ? `<div class="note">Tempo: <b>${pace(+F.min, +F.km)}</b></div>` : ""}
+  <p class="tiny muted">Koşu XP'si: 15 + km başına 8 (en fazla 80). Haftalık hedefi tutturursan +50 bonus.</p>
+  <button class="btn block mt2" data-a="run-save">Kaydet</button>
+  ${F.id ? `<button class="btn danger block mt" data-a="run-del">Sil</button>` : ""}<div style="height:12px"></div>`;
+}
+function runGoalForm() {
+  return `<div class="row between"><h2>🎯 Haftalık koşu hedefi</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <label class="f"><span>Her hafta (Pzt–Paz)</span>${seg("g", [["0", "Yok"], ["5", "5 km"], ["10", "10 km"], ["15", "15 km"], ["20", "20 km"], ["30", "30 km"]], F.g)}</label>
+  <p class="tiny muted">Yeni başlıyorsan haftalık artışı %10 civarında tut; ani artış diz ve kaval kemiği sorunlarının en sık sebebi.</p>
+  <button class="btn block mt2" data-a="run-goal-save">Kaydet</button><div style="height:12px"></div>`;
+}
+function runNrcForm() {
+  if (!S.notify.hookToken) { S.notify.hookToken = newToken(); save(); }
+  const u = `${FN}?a=hook&t=${S.notify.hookToken}&e=run&km=`;
+  return `<div class="row between"><h2>📲 Nike Run Club bağlantısı</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <p class="small muted">NRC'nin doğrudan bağlantısı yok, ama koşularını Apple Sağlık'a yazıyor. Bir Kestirme, NRC'yi kapattığında bugünkü NRC mesafeni Bir Ben'e gönderir. Aynı gün birden çok gelirse en son toplam geçerli olur.</p>
+  ${cloud.user ? "" : `<div class="note" style="border-color:var(--warn)">Önce Ben sekmesinden buluta giriş yapmalısın.</div>`}
+  <div class="note"><b>Önce:</b> NRC → Profil → Ayarlar → Bağlantılar → <b>Sağlık</b> açık olsun.</div>
+  <ol class="small" style="padding-left:18px;line-height:1.65">
+    <li><b>Kestirmeler</b> → <b>Otomasyon</b> → <b>＋</b> → <b>Uygulama</b> → <b>Nike Run Club</b> → sadece <b>Kapandığında</b> → <b>Hemen Çalıştır</b></li>
+    <li>Eylem ekle: <b>Sağlık Örneklerini Bul</b><br><span class="tiny muted">Tür: <b>Yürüme + Koşu Mesafesi</b> · Filtre ekle: <b>Kaynak</b> = Nike Run Club · <b>Başlangıç Tarihi</b> = bugün · Birim: <b>km</b></span></li>
+    <li>Eylem ekle: <b>İstatistikleri Hesapla</b> → <b>Toplam</b> (Sağlık Örnekleri)</li>
+    <li>Eylem ekle: <b>Metin</b> → aşağıdaki linki yapıştır, sonuna <b>İstatistikler</b> değişkenini ekle</li>
+    <li>Eylem ekle: <b>URL'nin İçeriğini Al</b> → (Metin)</li>
+  </ol>
+  <label class="f"><span>Link (sonuna mesafe değişkeni gelecek)</span><div class="row"><input type="text" readonly value="${esc(u)}"><button class="btn sm cyan" data-a="copy" data-v="${esc(u)}">Kopyala</button></div></label>
+  <p class="tiny muted">Menüler iOS sürümüne göre biraz farklı adlandırılmış olabilir. Takılırsan ekran görüntüsü at, birlikte kuralım. Çalışmazsa "＋ Koşu" ile elle girmek her zaman mümkün.</p><div style="height:12px"></div>`;
+}
+function runCommit(r, prevXp = 0) {
+  const fit = S.fitness, k = r.date;
+  r.xp = runXp(+r.km);
+  const delta = r.xp - prevXp;
+  addStat("beden", delta);
+  if (delta > 0) grant(delta, Math.ceil(delta / 3), "Koşu"); else { S.xp = Math.max(0, S.xp + delta); save(); }
+  const wk = weekStartK(k), goal = +fit.runGoal || 0;
+  fit.runBonus ||= {};
+  if (goal && !fit.runBonus[wk] && weekKm(fit.runs, k) >= goal) {
+    fit.runBonus[wk] = 50; addStat("beden", 50);
+    setTimeout(() => { grant(50, 25, "Haftalık koşu hedefi 🎯"); confetti(); }, 700);
+  }
+}
+
 function sessionView() {
+  if (UI.swap) return swapView();
   const a = S.fitness.active, p = S.fitness.program;
   const w = p.workouts.find((x) => x.id === a.workoutId);
   const doneSets = a.ex.reduce((n, e) => n + e.sets.filter((s) => s.done).length, 0);
@@ -1414,11 +1517,12 @@ function sessionView() {
   <div class="xpbar"><div style="width:${Math.round((doneSets / totalSets) * 100)}%"></div></div>
   <div class="small muted" style="margin-top:6px">${doneSets}/${totalSets} set</div>
   <details class="card mt" ${doneSets ? "" : "open"}><summary style="font-weight:800">🔥 Isınma (5 dk)</summary><ul class="small muted" style="margin:8px 0 0;padding-left:18px">${WARMUP.map((x) => `<li>${x}</li>`).join("")}</ul></details>
+  ${a.notes?.length ? `<div class="note mt">${a.notes.map(esc).join("<br>")}</div>` : ""}
   <div class="mt">${a.ex.map((le, i) => {
-    const e = w.exercises[i];
+    const e = le.plan || w.exercises[i];
     const load = EX[e.key].load;
     const ph = load === "time" ? e.target : e.repMin + "-" + e.repMax;
-    return `<div class="ex"><div class="row between"><div class="name">${exName(e.key, p)}</div><span class="pill">${targetText(e)}</span></div>
+    return `<div class="ex"><div class="row between"><div class="name">${exName(e.key, p)}</div><span class="row" style="gap:6px"><span class="pill">${targetText(e)}</span>${le.sets.some((s) => s.done) ? "" : `<button class="btn sm ghost" data-a="swap-open" data-i="${i}" aria-label="Değiştir" style="padding:4px 9px">↔</button>`}</span></div>
       <div class="tiny muted" style="margin-top:3px">${EX[e.key].tip}</div>
       <div class="set-head mt" style="margin-top:10px"><span>Set</span><span>${load === "time" ? "Süre (sn)" : "Tekrar"}</span><span>${load === "db" || load === "bar" ? loadLabel(e.key) : ""}</span><span></span></div>
       <div class="sets" style="margin-top:4px">${le.sets.map((s, j) => `<div class="set ${s.done ? "done" : ""}">
@@ -1510,7 +1614,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.4</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.5</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -1732,20 +1836,65 @@ const A = {
   },
   "start-workout": () => {
     const p = S.fitness.program;
-    const w = p.workouts[p.next % p.workouts.length];
+    F = { energy: "normal", pain: [], min: String([20, 30, 45, 60].includes(p.minutes) ? p.minutes : 45) };
+    openSheet(precheckForm);
+  },
+  "pain-t": (el) => { const r = el.dataset.v; F.pain = F.pain.includes(r) ? F.pain.filter((x) => x !== r) : [...F.pain, r]; rerenderSheet(); },
+  "pre-rest": () => { closeSheet(); toast("Dinlenmek de antrenmanın parçası. Yarın görüşürüz 🌱"); },
+  "pre-go": () => {
+    const p = S.fitness.program, w = p.workouts[p.next % p.workouts.length];
+    const s = buildSession(p, w, { energy: F.energy, pain: F.pain, minutes: +F.min });
+    if (!s.ex.length) return toast("Bugün yapılabilecek hareket kalmadı, dinlen");
     S.fitness.active = {
-      workoutId: w.id, startedAt: Date.now(),
-      ex: w.exercises.map((e) => ({ key: e.key, sets: Array.from({ length: e.sets }, () => ({ r: "", w: e.weight ?? "", done: false })) })),
+      workoutId: w.id, startedAt: Date.now(), energy: F.energy, pain: [...F.pain], light: s.light, notes: s.notes,
+      ex: s.ex.map((e) => ({ key: e.key, plan: e, sets: Array.from({ length: e.sets }, () => ({ r: "", w: e.weight ?? "", done: false })) })),
     };
     save();
     openSheet(sessionView, true);
   },
-  "open-session": () => openSheet(sessionView, true),
+  "swap-open": (el) => { F.swapI = +el.dataset.i; UI.swap = true; rerenderSheet(); },
+  "swap-back": () => { UI.swap = false; rerenderSheet(); },
+  "swap-do": (el) => {
+    const a = S.fitness.active, le = a.ex[F.swapI], k = el.dataset.v;
+    const plan = planFor(S.fitness.program, k, le.plan);
+    if (a.light && plan.weight) plan.weight = Math.max(1, Math.round(plan.weight * 0.9 * 2) / 2);
+    plan.from = le.plan.from || le.plan.key;
+    a.ex[F.swapI] = { key: k, plan, sets: Array.from({ length: plan.sets }, () => ({ r: "", w: plan.weight ?? "", done: false })) };
+    UI.swap = false; save(); rerenderSheet();
+  },
+  "swap-skip": () => {
+    const a = S.fitness.active;
+    if (a.ex.length <= 1) return toast("Son hareketi atlayamazsın; antrenmanı iptal edebilirsin");
+    a.ex.splice(F.swapI, 1); UI.swap = false; save(); rerenderSheet();
+  },
+  "run-new": () => { F = { km: "", min: "", date: dkey() }; openSheet(runForm); },
+  "run-edit": (el) => { const r = S.fitness.runs.find((x) => x.id === el.dataset.id); F = { ...r, km: String(r.km), min: r.min ? String(r.min) : "" }; openSheet(runForm); },
+  "run-save": () => {
+    const km = Math.round(parseFloat(String(F.km).replace(",", ".")) * 100) / 100;
+    if (!(km > 0 && km < 100)) return toast("Mesafeyi km olarak gir");
+    const min = Math.round(parseFloat(String(F.min || "").replace(",", ".")) || 0);
+    const fit = S.fitness;
+    let r = fit.runs.find((x) => x.id === F.id), prev = 0;
+    if (r) { prev = r.xp || 0; Object.assign(r, { km, min, date: F.date || dkey() }); }
+    else { r = { id: uid(), date: F.date || dkey(), km, min, src: "elle" }; fit.runs.push(r); }
+    closeSheet(); runCommit(r, prev); render();
+  },
+  "run-del": () => {
+    if (!confirm("Koşu silinsin mi?")) return;
+    const fit = S.fitness, r = fit.runs.find((x) => x.id === F.id);
+    fit.runs = fit.runs.filter((x) => x.id !== F.id);
+    S.xp = Math.max(0, S.xp - (r.xp || 0)); addStat("beden", -(r.xp || 0));
+    closeSheet(); save(); render();
+  },
+  "run-goal": () => { F = { g: String(S.fitness.runGoal || 0) }; openSheet(runGoalForm); },
+  "run-goal-save": () => { S.fitness.runGoal = +F.g; closeSheet(); save(); render(); },
+  "run-nrc": () => { F = {}; openSheet(runNrcForm); },
+  "open-session": () => { UI.swap = false; openSheet(sessionView, true); },
   "set-done": (el) => {
     const a = S.fitness.active, i = +el.dataset.i, j = +el.dataset.j;
     const s = a.ex[i].sets[j];
     const w = S.fitness.program.workouts.find((x) => x.id === a.workoutId);
-    const e = w.exercises[i];
+    const e = a.ex[i].plan || w.exercises[i];
     s.done = !s.done;
     if (s.done) {
       if (s.r === "") s.r = String(EX[e.key].load === "time" ? e.target : e.repMin);
@@ -1762,7 +1911,7 @@ const A = {
     if (!sets) return toast("Henüz hiç set işaretlemedin");
     if (!confirm("Antrenman bitsin mi?")) return;
     const w = p.workouts.find((x) => x.id === a.workoutId);
-    const changes = applyProgression(p, a.workoutId, a.ex);
+    const changes = a.light ? [] : applyProgression(p, a.workoutId, a.ex.filter((e) => !e.plan?.from));
     const xp = Math.round(Math.min(120, 50 + sets * 3) * multiplier());
     const vol = a.ex.reduce((v, e) => v + e.sets.filter((s) => s.done).reduce((x, s) => x + (+s.r || 0) * (+s.w || 0), 0), 0);
     const dur = Math.round((Date.now() - a.startedAt) / 1000);

@@ -244,10 +244,16 @@ async function tick() {
 }
 
 /* ---------- Instagram tetikleyicisi (iOS Kestirmeler) ---------- */
-async function hook(token: string, event: string) {
+async function hook(token: string, event: string, km = "") {
   if (!token || token.length < 16) return json({ ok: false, error: "token" }, 400);
   const { data: row } = await db.from("user_state").select("user_id, data").eq("data->notify->>hookToken", token).maybeSingle();
   if (!row) return json({ ok: false, error: "token bulunamadı" }, 404);
+  if (event === "run") {
+    const v = parseFloat(String(km).replace(",", ".").replace(/[^0-9.]/g, ""));
+    if (!(v > 0 && v < 100)) return json({ ok: false, error: "km" }, 400);
+    await db.from("inbox").insert({ user_id: row.user_id, kind: "run:" + v.toFixed(2) });
+    return json({ ok: true, km: v });
+  }
   if (event === "sleep" || event === "wake") {
     await db.from("inbox").insert({ user_id: row.user_id, kind: event });
     return json({ ok: true, logged: event });
@@ -275,7 +281,7 @@ Deno.serve(async (req) => {
   const a = url.searchParams.get("a");
   try {
     if (a === "vapid") return json({ publicKey: (await secrets()).vapid.publicKey });
-    if (a === "hook") return await hook(url.searchParams.get("t") || "", url.searchParams.get("e") || "open");
+    if (a === "hook") return await hook(url.searchParams.get("t") || "", url.searchParams.get("e") || "open", url.searchParams.get("km") || "");
     if (a === "tick") {
       const s = await secrets();
       if (req.headers.get("x-cron") !== s.cron) return json({ error: "yetkisiz" }, 401);

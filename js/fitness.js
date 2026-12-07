@@ -228,3 +228,58 @@ export const WARMUP = [
   "8 kalça açma (her taraf)",
   "İlk harekete hafif ağırlıkla 1 ısınma seti",
 ];
+
+/* ---------- Spor 2.0: antrenman öncesi kontrol, hareket değiştirme ---------- */
+export const ENERGY = { iyi: "💪 İyi", normal: "🙂 Normal", yorgun: "🥱 Yorgun" };
+const avoidSet = (regions) => new Set((regions || []).flatMap((r) => AVOID[r] || []));
+// Aynı kas grubundan, ağrıyan bölgeyi zorlamayan alternatifler
+export function alternatives(key, regions = [], exclude = []) {
+  const av = avoidSet(regions);
+  const grp = GROUPS.find((g) => g.includes(key)) || [];
+  return grp.filter((x) => x !== key && !av.has(x) && !exclude.includes(x));
+}
+// Programdaki ağırlıklardan bir hareketin tahmini ağırlığı
+function guessWeight(program, key) {
+  for (const w of program.workouts) for (const e of w.exercises) if (e.key === key && e.weight) return e.weight;
+  return "";
+}
+export function planFor(program, key, base) {
+  const ex = EX[key];
+  if (ex.load === "time") return { key, sets: base?.sets || 3, target: base?.target && EX[base.key].load === "time" ? base.target : 30, rest: base?.rest || 45 };
+  if (ex.load === "bw") return { key, sets: base?.sets || 3, repMin: 8, repMax: 12, rest: base?.rest || 60 };
+  const bw = base?.weight && EX[base.key]?.load === ex.load ? base.weight : "";
+  return { key, sets: base?.sets || 3, repMin: base?.repMin || 8, repMax: base?.repMax || 12, weight: guessWeight(program, key) || bw, rest: base?.rest || 60 };
+}
+// check: { energy, pain: [bölge], minutes }
+export function buildSession(program, workout, check = {}) {
+  const av = avoidSet(check.pain);
+  const light = check.energy === "yorgun";
+  const notes = [];
+  let list = workout.exercises.filter((e) => !(light && ["jj", "climber", "burpee"].includes(e.key)));
+  const n = MIN_EX[check.minutes] || list.length;
+  if (check.minutes && check.minutes < (program.minutes || 45)) { const before = list.length; list = list.slice(0, Math.max(3, n)); if (list.length < before) notes.push(`${check.minutes} dk için ${before - list.length} hareket çıkarıldı`); }
+  const used = [];
+  const out = list.map((e) => {
+    let plan = { ...e };
+    if (av.has(e.key)) {
+      const alt = alternatives(e.key, check.pain, [...used, ...list.map((x) => x.key)])[0] || alternatives(e.key, check.pain, used)[0];
+      if (alt) { plan = planFor(program, alt, e); notes.push(`${EX[e.key].name} → ${EX[alt].name}`); plan.from = e.key; }
+      else { notes.push(`${EX[e.key].name} bugün atlandı`); return null; }
+    }
+    if (light) {
+      plan.sets = Math.max(2, plan.sets - 1);
+      if (plan.weight) plan.weight = Math.max(1, round05(plan.weight * 0.9));
+      if (plan.target) plan.target = Math.max(15, round5(plan.target * 0.85));
+    }
+    used.push(plan.key);
+    return plan;
+  }).filter(Boolean);
+  if (light) notes.unshift("Hafif gün: setler 1 azaldı, ağırlık %10 düştü, finisher yok");
+  return { ex: out, notes, light };
+}
+
+/* ---------- Koşu ---------- */
+export const pace = (min, km) => { if (!min || !km) return ""; const p = min / km; const m = Math.floor(p), s = Math.round((p - m) * 60); return `${m}:${String(s % 60).padStart(2, "0")} /km`; };
+export const runXp = (km) => Math.min(80, Math.round(15 + km * 8));
+export function weekStartK(k) { const [y, m, d] = k.split("-").map(Number); const dt = new Date(y, m - 1, d); dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7)); return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`; }
+export function weekKm(runs, k) { const s = weekStartK(k); return runs.filter((r) => r.date >= s && r.date <= k).reduce((a, r) => a + (+r.km || 0), 0); }
