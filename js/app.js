@@ -495,9 +495,13 @@ function personaPage() {
     <div class="label mt2">Önümüzdeki 3 ayın hedefleri (en fazla 3)</div>
     ${[1, 2, 3].map((i) => `<div class="card mt" style="padding:10px">${inp("g" + i, "text", ["Örn: Çiğdem EP'yi bitirmek", "Örn: Finallerden BB üstü", "Örn: Haftada 15 km koşmak"][i - 1])}<div style="margin-top:8px">${sel("g" + i + "s", statOpts)}</div></div>`).join("")}
     <label class="f"><span>5 yıl sonraki sen nasıl biri? (isteğe bağlı)</span>${ta("future", "Kısaca…", 2)}</label>${nav()}`;
-  if (p === 2) body = `<p class="small muted">Her biri için seç: <b>♥</b> severim · <b>–</b> fark etmez · <b>✕</b> sevmem. Sevdiklerin ödüllere, sevmediklerin daha çok XP'ye dönüşecek.</p>
-    ${ACTIVITIES.map(([id, label]) => `<div class="row" style="padding:7px 0;border-bottom:2px solid var(--line)"><span class="grow small" style="font-weight:600">${label}</span>
-      ${[["like", "♥"], ["meh", "–"], ["hate", "✕"]].map(([v, s]) => `<button data-a="seg" data-k="l_${id}" data-v="${v}" class="likebtn ${F["l_" + id] === v ? "on " + v : ""}" aria-label="${label} ${v}">${s}</button>`).join("")}</div>`).join("")}${nav()}`;
+  if (p === 2) {
+    const answered = ACTIVITIES.filter(([id]) => F["l_" + id]).length;
+    body = `<p class="small muted">Her biri için seç. Sevdiklerin <b>ödüllere</b>, sevmediklerin <b>daha çok XP'ye</b> dönüşecek. Seçince bir sonrakine geçer.</p>
+    <div class="row between" style="position:sticky;top:-10px;z-index:2;background:var(--bg);padding:8px 0"><span class="label">${answered} / ${ACTIVITIES.length} cevaplandı</span>${answered < ACTIVITIES.length ? `<button class="btn sm ghost" data-a="like-skip">Kalanlar: fark etmez</button>` : ""}</div>
+    ${ACTIVITIES.map(([id, label]) => `<div class="likecard ${F["l_" + id] ? "answered" : ""}" id="lc_${id}"><div class="lc-title">${label}</div><div class="likeseg">
+      ${[["like", "♥ Severim"], ["meh", "Fark etmez"], ["hate", "✕ Sevmem"]].map(([v, t]) => `<button data-a="like" data-k="${id}" data-v="${v}" class="${F["l_" + id] === v ? "on " + v : ""}">${t}</button>`).join("")}</div></div>`).join("")}${nav()}`;
+  }
   if (p === 3) body = `<p class="small muted">Yapmak isteyip bir türlü yapamadığın şeyler. Her biri için seni en çok ne durduruyor?</p>
     ${[1, 2, 3, 4].map((i) => `<div class="card mt" style="padding:10px">${inp("wt" + i, "text", ["Örn: Ahşap boyama", "Örn: 2. el pazarı gezmek", "Örn: İngilizce çalışmak", "Örn: Erken kalkmak"][i - 1])}<div style="margin-top:8px">${sel("wb" + i, Object.entries(BLOCKERS))}</div></div>`).join("")}${nav()}`;
   if (p === 4) body = `<div class="row"><label class="f grow"><span>Genelde kaçta kalkarsın?</span>${inp("wake", "time")}</label><label class="f grow"><span>Kaçta yatarsın?</span>${inp("bed", "time")}</label></div>
@@ -975,7 +979,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.1</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.1.1</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -1343,6 +1347,17 @@ const A = {
   "pq-prev": () => { UI.pq = Math.max(0, (UI.pq || 0) - 1); rerenderSheet(); $("#sheet").scrollTop = 0; },
   "pq-exit": () => { if ((UI.pq || 0) > 0 && UI.pq < 9) { S.meDraft = { ...F, _p: UI.pq }; save(); toast("Kaydedildi, istediğin zaman devam edebilirsin"); } closeSheet(); render(); },
   "pq-apply": () => applyPersona(),
+  like: (el) => {
+    const id = el.dataset.k;
+    F["l_" + id] = el.dataset.v;
+    rerenderSheet();
+    const idx = ACTIVITIES.findIndex((x) => x[0] === id);
+    const next = ACTIVITIES.slice(idx + 1).find(([n]) => !F["l_" + n]) || ACTIVITIES[idx + 1];
+    const elN = next && document.getElementById("lc_" + next[0]);
+    const sh = $("#sheet");
+    if (elN && sh) sh.scrollTo({ top: elN.offsetTop - 140, behavior: "smooth" });
+  },
+  "like-skip": () => { ACTIVITIES.forEach(([id]) => { if (!F["l_" + id]) F["l_" + id] = "meh"; }); rerenderSheet(); },
   tog: (el) => { F[el.dataset.k] = !F[el.dataset.k]; rerenderSheet(); },
   sug: (el) => { const k = "s_" + el.dataset.k; F[k] = F[k] === false; rerenderSheet(); },
   "card-open": () => openSheet(characterCard, true),
