@@ -42,6 +42,43 @@ export function absences(sc, c) {
   }
   return n;
 }
+// DEYSIS gibi ders saati (45 dk) bazlı sayım: 13:00–14:40 = 2 saat, 13:00–15:35 = 3 saat
+export const periodsOf = (sl) => Math.max(1, Math.round((toMin(sl.e) - toMin(sl.s) + 10) / 55));
+
+// Katılım: DEYSIS taban (total/att, date'e kadar) + uygulamadaki işaretler + dönem sonuna kalan saatler
+export function attendanceStats(sc, c, today) {
+  const min = (+c.minPct || 70) / 100;
+  let total = +c.dey?.total || 0, att = +c.dey?.att || 0;
+  const since = c.dey?.date || null;
+  for (const [key, v] of Object.entries(sc.att || {})) {
+    const [day, cid, st] = key.split("|");
+    if (cid !== c.id || (since && day <= since)) continue;
+    const sl = (c.slots || []).find((x) => x.s === st);
+    const p = sl ? periodsOf(sl) : 1;
+    if (v === "gittim") { total += p; att += p; }
+    else if (v === "gitmedim" || v === "gitmeyecegim") total += p;
+  }
+  let remaining = 0;
+  const end = sc.term?.end;
+  if (end) for (let k = today; k <= end; k = addDaysK(k, 1)) {
+    if (!isTermDay(sc, k)) continue;
+    for (const sl of c.slots || []) if (sl.d === wd(k)) {
+      const v = (sc.att || {})[`${k}|${c.id}|${sl.s}`];
+      if (!v || k > today) remaining += v === "gitmeyecegim" ? 0 : periodsOf(sl);
+    }
+  }
+  const pct = total ? att / total : 1;
+  const finalTotal = total + remaining;
+  const need = Math.ceil(min * finalTotal - 1e-9);
+  const canMiss = att + remaining - need;
+  return { total, att, pct, remaining, canMiss, min, known: total > 0 };
+}
+export const PRESET_DEYSIS = {
+  mme1115: { total: 30, att: 21, date: "2026-12-03" },
+  ese2037: { total: 22, att: 20, date: "2026-11-30" },
+  eed2008: { total: 44, att: 39, date: "2026-11-30" },
+};
+
 // Sonradan eklenen sınavlar (programı önceden yüklemiş olanlara da eklenir)
 export const PRESET_EXTRA_EXAMS = [
   { id: "f_ese2037", courseId: "ese2037", kind: "final", date: "2027-01-04", time: "11:00", room: "Maden Mühendisliği MDN 1", prep: 14 },

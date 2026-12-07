@@ -5,7 +5,7 @@ import {
 import { PAL, applyTheme, currentTheme, greeting, sunText, DEFAULT_PLACE } from "./theme.js";
 import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, BEARD_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, GLASSES, HATS, OUTFITS, DEFAULT_AVATAR, PRESET_RIDVAN, normalizeAvatar, outfitFor } from "./avatar.js";
 import { cap, allActivities, STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BLOCKERS, BLOCKER_TIPS, MOTIVE_Q, INJURY_REGIONS, CHORE_PRESETS, PEAK_WINDOWS, buildProfile, suggestions, pairingTip } from "./persona.js";
-import { freshSchool, classesOn, absences, defaultAbsLimit, upcomingExams, examTitle, addDaysK, toMin, EXAM_KINDS, COURSE_COLORS, PRESET_DEU_RIDVAN, PRESET_EXTRA_EXAMS, DEYSIS_URL } from "./school.js";
+import { freshSchool, classesOn, absences, defaultAbsLimit, upcomingExams, examTitle, addDaysK, toMin, EXAM_KINDS, COURSE_COLORS, PRESET_DEU_RIDVAN, PRESET_EXTRA_EXAMS, DEYSIS_URL, attendanceStats, PRESET_DEYSIS, periodsOf } from "./school.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -127,6 +127,7 @@ function normalize(raw) {
   o.avatar = normalizeAvatar(o.avatar);
   o.chores ||= []; o.shieldDays ||= {}; o.penaltyDays ||= {};
   o.school = Object.assign(freshSchool(), o.school);
+  for (const c of o.school.courses) if (!c.dey && PRESET_DEYSIS[c.id] && /r[ıi]dvan/i.test(o.profile?.name || "")) { c.dey = { ...PRESET_DEYSIS[c.id] }; o.school.deysis = true; }
   for (const ex of PRESET_EXTRA_EXAMS) if (o.school.courses.some((c) => c.id === ex.courseId) && !o.school.exams.some((e) => e.id === ex.id)) { o.school.exams.push({ ...ex }); o._needPrep = true; }
   (o.tasks || []).forEach((t) => (t.title = cap(t.title)));
   (o.rewards || []).forEach((r) => (r.title = cap(r.title)));
@@ -694,13 +695,21 @@ function syncPrepTasks() {
   for (const t of S.tasks) if (t.examId && !sc.exams.some((e) => e.id === t.examId) && !t.deletedAt) t.deletedAt = today;
 }
 
+function attLine(c) {
+  if (c.attend === false) return { txt: "", cls: "" };
+  const a = attendanceStats(S.school, c, dkey());
+  const pctTxt = a.known ? `%${(a.pct * 100).toFixed(a.pct === 1 ? 0 : 1).replace(".", ",")}` : "—";
+  const missTxt = a.canMiss < 0 ? "devam şartı risk altında" : a.canMiss === 0 ? "hiç saat kaçıramazsın" : `en fazla ${a.canMiss} saat daha kaçırabilirsin`;
+  const cls = a.canMiss < 0 ? "red" : a.canMiss <= 2 ? "red" : a.canMiss <= 4 ? "gold" : "";
+  return { a, pctTxt, missTxt, cls, txt: `Katılım ${pctTxt} · ${missTxt}` };
+}
 function classRow(x, k) {
   const { course: c, slot: s, key } = x;
   const att = S.school.att[key];
   const isToday = k === dkey();
   const n = minNow(), a = toMin(s.s), b = toMin(s.e);
   const phase = !isToday ? (k < dkey() ? "after" : "before") : n < a ? "before" : n < b ? "during" : "after";
-  const abs = absences(S.school, c), lim = absLimitOf(c);
+  const AL = attLine(c);
   const when = !isToday ? "" : phase === "before" ? (a - n <= 180 ? `${durTxt(a - n)} sonra` : "") : phase === "during" ? "Şu an derste" : "Bitti";
   let act = "";
   if (c.attend === false) act = `<span class="pill">Muaf</span>`;
@@ -710,7 +719,7 @@ function classRow(x, k) {
   return `<div class="quest" style="${c.attend === false ? "opacity:.6" : ""}"><div class="bar" style="background:${c.color}"></div>
     <div style="width:54px;flex:none;text-align:center"><div class="px-font" style="font-size:16px;font-weight:700">${s.s}</div><div class="tiny muted">${s.e}</div></div>
     <div class="grow"><div class="t">${esc(c.name)}</div><div class="meta"><span>${esc(c.code || "")}</span>${s.room ? `<span>${esc(s.room)}</span>` : ""}${when ? `<span style="color:var(--info)">${when}</span>` : ""}
-      ${c.attend !== false ? `<span class="${lim - abs <= 1 ? "red" : ""}">Devamsızlık ${abs}/${lim}</span>` : ""}</div>
+      ${c.attend !== false ? `<span class="${AL.cls}">${AL.txt}</span>` : ""}<span>${periodsOf(s)} saat</span></div>
       <div style="margin-top:10px">${act}</div></div></div>`;
 }
 function examCountdowns() {
@@ -723,10 +732,16 @@ function examCountdowns() {
       <div class="center"><div class="px-font" style="font-size:34px;font-weight:700;line-height:1;color:${d <= 3 ? "var(--warn)" : "var(--ink)"}">${d === 0 ? "BUGÜN" : d}</div>${d ? `<div class="tiny muted">gün</div>` : ""}</div></div></div>`;
   }).join("");
 }
+function attWarnings() {
+  const risky = S.school.courses.filter((c) => c.attend !== false && c.dey).map((c) => ({ c, L: attLine(c) })).filter((x) => x.L.a.canMiss <= 2);
+  if (!risky.length) return "";
+  return risky.map(({ c, L }) => `<div class="card mt" style="border-color:var(--warn)"><div class="label" style="color:var(--warn)">Devam uyarısı</div>
+    <b class="px-font" style="font-size:16px">${esc(c.name)} · ${L.pctTxt}</b><p class="small" style="margin:6px 0 0">${L.a.canMiss < 0 ? `Kalan derslerin hepsine girsen bile %${Math.round(L.a.min * 100)} altında kalıyorsun. Hocanla ya da danışmanınla konuş.` : L.a.canMiss === 0 ? "Dönem sonuna kadar <b>hiçbir</b> saati kaçırmaman lazım." : `Dönem sonuna kadar en fazla <b>${L.a.canMiss} saat</b> kaçırabilirsin.`}</p></div>`).join("");
+}
 function todaySchool() {
   const k = dkey();
   const cls = classesOn(S.school, k).filter((x) => x.course.attend !== false);
-  return `${examCountdowns()}${cls.length ? `<div class="section-title"><h2>Dersler</h2><span class="small muted">${cls.length}</span></div>${cls.map((x) => classRow(x, k)).join("")}` : ""}`;
+  return `${attWarnings()}${examCountdowns()}${cls.length ? `<div class="section-title"><h2>Dersler</h2><span class="small muted">${cls.length}</span></div>${cls.map((x) => classRow(x, k)).join("")}` : ""}`;
 }
 
 /* ----- Plan sekmesi ----- */
@@ -774,10 +789,13 @@ function planWeek() {
 function planSchool() {
   const sc = S.school, k = dkey();
   const courses = sc.courses.map((c) => {
-    const abs = absences(sc, c), lim = absLimitOf(c);
+    const AL = attLine(c);
     return `<button class="quest" data-a="course-edit" data-id="${c.id}" style="width:100%;text-align:left;color:var(--ink)"><div class="bar" style="background:${c.color}"></div>
       <div class="grow"><div class="t">${esc(c.name)}</div><div class="meta"><span>${esc(c.code || "")}</span><span>${(c.slots || []).map((s) => `${DAYS[s.d]} ${s.s}–${s.e}`).join(", ")}</span></div>
-      ${c.attend === false ? `<div class="tiny muted" style="margin-top:6px">${esc(c.note || "Devamdan muaf")}</div>` : `<div style="margin-top:8px">${xpBlocks(Math.min(100, Math.round((abs / Math.max(1, lim)) * 100)), Math.min(14, Math.max(4, lim)), "thin " + (lim - abs <= 1 ? "warn" : ""))}<div class="tiny ${lim - abs <= 1 ? "red" : "muted"}" style="margin-top:4px">Devamsızlık ${abs} / ${lim} · ${Math.max(0, lim - abs)} hakkın kaldı</div></div>`}</div><span class="muted">›</span></button>`;
+      ${c.attend === false ? `<div class="tiny muted" style="margin-top:6px">${esc(c.note || "Devamdan muaf")}</div>` : `<div style="margin-top:8px">${xpBlocks(Math.round(AL.a.pct * 100), 10, "thin " + (AL.cls === "red" ? "warn" : "ok"))}
+        <div class="row between" style="margin-top:6px"><b class="px-font ${AL.cls}" style="font-size:18px">${AL.pctTxt}</b><span class="tiny muted">${AL.a.att}/${AL.a.total} saat · alt sınır %${Math.round(AL.a.min * 100)}</span></div>
+        <div class="tiny ${AL.cls || "muted"}" style="margin-top:2px">${AL.missTxt[0].toLocaleUpperCase("tr-TR") + AL.missTxt.slice(1)}${AL.a.remaining ? ` (dönem sonuna ${AL.a.remaining} saat ders)` : ""}</div>
+        ${c.dey?.date ? `<div class="tiny muted">DEYSIS: ${fmtShort(c.dey.date)} itibarıyla</div>` : ""}</div>`}</div><span class="muted">›</span></button>`;
   }).join("");
   const up = upcomingExams(sc, k, { withOptional: true });
   const missingFinal = sc.courses.filter((c) => !sc.exams.some((e) => e.courseId === c.id && e.kind === "final"));
@@ -794,7 +812,7 @@ function planSchool() {
   ${exams || `<div class="card small muted">Yaklaşan sınav yok.</div>`}
   <div class="section-title"><h2>Dönem</h2><button class="btn sm ghost" data-a="term-edit">Düzenle</button></div>
   <div class="card small">${sc.term.start ? `Dersler: <b>${fmtShort(sc.term.start)}</b> – <b>${fmtShort(sc.term.end || sc.term.start)}</b>` : "Dönem tarihleri girilmedi"}${(sc.term.holidays || []).length ? `<div class="tiny muted" style="margin-top:4px">Tatil: ${sc.term.holidays.map((h) => `${fmtShort(h.date)} ${esc(h.label)}`).join(", ")}</div>` : ""}
-  <div class="tiny muted" style="margin-top:6px">Devamsızlık hakkı varsayılan olarak %30 (14 hafta) hesaplanır; dersin hocasına göre düzenleyebilirsin.</div></div>`;
+  <div class="tiny muted" style="margin-top:6px">Katılım DEYSIS gibi ders saati (45 dk) bazında ve yüzde olarak hesaplanır. "Kaçırabileceğin saat", dönem sonuna kalan derslerin hepsine katılırsan alt sınırın üstünde kalmak için hesaplanır. Dönem bitişi tahmini; değişirse Düzenle'den güncelle.</div></div>`;
 }
 
 function courseForm() {
@@ -803,8 +821,9 @@ function courseForm() {
   <div class="row"><label class="f" style="width:120px"><span>Kod</span>${inp("code", "text", "EED 2008")}</label><label class="f grow"><span>Ders adı</span>${inp("name", "text", "Electromagnetic Theory")}</label></div>
   <label class="f"><span>Renk</span><div class="swatches">${COURSE_COLORS.map((c) => `<button data-a="seg" data-k="color" data-v="${c}" class="${F.color === c ? "on" : ""}" style="background:${c}" aria-label="Renk"></button>`).join("")}</div></label>
   <label class="f"><span>Devam</span>${seg("attend", [["1", "Derse gidiyorum"], ["0", "Muafım / gitmiyorum"]], F.attend)}</label>
-  ${F.attend === "1" ? `<div class="row"><label class="f grow"><span>Devamsızlık hakkı</span>${inp("absLimit", "number", "varsayılan")}</label><label class="f grow"><span>${S.school.deysis ? "DEYSIS'teki devamsızlık" : "Şimdiye kadarki devamsızlık"}</span>${inp("absBase", "number", "0")}</label></div>
-  <p class="tiny muted">${S.school.deysis ? `DEYSIS'teki sayıyı girdiğinde sayaç bugünden itibaren uygulamadaki işaretlerinle devam eder. Ara sıra <a href="${DEYSIS_URL}" target="_blank" rel="noopener" style="color:var(--info)">DEYSIS</a>'e bakıp güncelleyebilirsin.` : "Bu sayı girildiği günden sonra uygulamadaki işaretlerinle artar."}${F.absBaseDate ? ` Son güncelleme: ${fmtShort(F.absBaseDate)}.` : ""}</p>` : ""}
+  ${F.attend === "1" ? `<div class="label mt2">${S.school.deysis ? "DEYSIS'teki katılım durumu" : "Şimdiye kadarki katılım"}</div>
+  <div class="row"><label class="f grow"><span>Toplam yoklama</span>${inp("deyTotal", "number", "örn. 30")}</label><label class="f grow"><span>Katılım</span>${inp("deyAtt", "number", "örn. 21")}</label><label class="f" style="width:90px"><span>Alt sınır %</span>${inp("minPct", "number", "70")}</label></div>
+  <p class="tiny muted">${S.school.deysis ? `DEYSIS'teki "X yoklamada Y katılım" sayılarını gir; sonrası uygulamadaki işaretlerinle devam eder. Ara sıra <a href="${DEYSIS_URL}" target="_blank" rel="noopener" style="color:var(--info)">DEYSIS</a>'e bakıp güncelleyebilirsin.` : "Bu sayı girildiği günden sonra uygulamadaki işaretlerinle artar."}${F.deyDate ? ` Son güncelleme: ${fmtShort(F.deyDate)}.` : ""}</p>` : ""}
   <div class="label mt2">Ders saatleri</div>
   ${Array.from({ length: n }, (_, i) => `<div class="card mt" style="padding:10px">
     <div class="seg days">${DAYS.map((d, j) => `<button data-a="seg" data-k="s${i}d" data-v="${j}" class="${String(F["s" + i + "d"]) === String(j) ? "on" : ""}">${d}</button>`).join("")}</div>
@@ -1170,7 +1189,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.2.1</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.2.2</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -1561,7 +1580,7 @@ const A = {
   "course-new": () => { F = { code: "", name: "", color: COURSE_COLORS[S.school.courses.length % COURSE_COLORS.length], attend: "1", absLimit: "", absBase: "0", slotN: 1, s0d: "0", s0s: "09:00", s0e: "10:40", s0r: "" }; openSheet(courseForm, true); },
   "course-edit": (el) => {
     const c = S.school.courses.find((x) => x.id === el.dataset.id);
-    F = { id: c.id, code: c.code, name: c.name, color: c.color, attend: c.attend === false ? "0" : "1", absLimit: c.absLimit ?? "", absBase: String(c.absBase || 0), absBaseDate: c.absBaseDate || null, note: c.note, slotN: (c.slots || []).length };
+    F = { id: c.id, code: c.code, name: c.name, color: c.color, attend: c.attend === false ? "0" : "1", absLimit: c.absLimit ?? "", absBase: String(c.absBase || 0), deyTotal: c.dey?.total ?? "", deyAtt: c.dey?.att ?? "", deyDate: c.dey?.date || null, minPct: String(c.minPct || 70), note: c.note, slotN: (c.slots || []).length };
     (c.slots || []).forEach((sl, i) => Object.assign(F, { ["s" + i + "d"]: String(sl.d), ["s" + i + "s"]: sl.s, ["s" + i + "e"]: sl.e, ["s" + i + "r"]: sl.room || "" }));
     openSheet(courseForm, true);
   },
@@ -1575,9 +1594,11 @@ const A = {
     if (!String(F.name || "").trim()) return toast("Ders adını yaz");
     const slots = Array.from({ length: +F.slotN || 0 }, (_, i) => ({ d: +F["s" + i + "d"], s: F["s" + i + "s"] || "09:00", e: F["s" + i + "e"] || "10:00", room: cap(F["s" + i + "r"] || "") }));
     const prev = F.id ? S.school.courses.find((x) => x.id === F.id) : null;
-    const absBase = +F.absBase || 0;
-    const absBaseDate = prev && +prev.absBase === absBase ? prev.absBaseDate || null : dkey();
-    const data = { code: String(F.code || "").trim().toLocaleUpperCase("tr-TR"), name: cap(F.name), color: F.color, attend: F.attend !== "0", absLimit: F.absLimit === "" ? null : +F.absLimit, absBase, absBaseDate, slots, note: F.note };
+    const tot = F.deyTotal === "" || F.deyTotal == null ? null : +F.deyTotal, at = F.deyAtt === "" || F.deyAtt == null ? null : +F.deyAtt;
+    if (tot != null && at != null && at > tot) return toast("Katılım toplamdan büyük olamaz");
+    const changed = !prev?.dey || prev.dey.total !== tot || prev.dey.att !== at;
+    const dey = tot != null && at != null ? (changed ? { total: tot, att: at, date: dkey() } : prev.dey) : null;
+    const data = { code: String(F.code || "").trim().toLocaleUpperCase("tr-TR"), name: cap(F.name), color: F.color, attend: F.attend !== "0", minPct: +F.minPct || 70, dey, slots, note: F.note };
     if (F.id) Object.assign(S.school.courses.find((x) => x.id === F.id), data);
     else S.school.courses.push({ id: uid(), ...data });
     syncPrepTasks(); save(); closeSheet(); render();
