@@ -142,6 +142,23 @@ function overdueChores(st: any, day: string) {
   return (st.chores || []).filter((c: any) => c.last && daysBetween(c.last, day) > c.every).map((c: any) => c.name);
 }
 
+/* ---------- ilaçlar ---------- */
+// deno-lint-ignore no-explicit-any
+function medDoses(st: any, day: string) {
+  const h = st.health;
+  if (!h?.meds?.length) return [];
+  const out: { key: string; name: string; dose: string; note: string; time: string; taken: boolean }[] = [];
+  for (const m of h.meds) {
+    if (m.paused || (m.start && day < m.start) || (m.end && day > m.end)) continue;
+    if (m.days?.length && !m.days.includes(wday(day))) continue;
+    for (const time of m.times || []) {
+      const key = `${m.id}@${time}`;
+      out.push({ key, name: m.name, dose: m.dose || "", note: m.note || "", time, taken: !!h.medLog?.[day]?.[key] });
+    }
+  }
+  return out;
+}
+
 /* ---------- dakikalık iş ---------- */
 async function tick() {
   const now = new Date().toISOString();
@@ -169,6 +186,28 @@ async function tick() {
       const m = toMin(c.s);
       if (t.min >= m - 15 && t.min < m - 5 && await once(row.user_id, "class:" + c.key, t.day)) {
         await sendTo(row.user_id, { title: `📚 ${m - t.min} dk sonra: ${c.name}`, body: `${c.s}${c.room ? " · " + c.room : ""}. Gittiysen uygulamada "Gittim" de, +15 XP.`, tag: "class" }, "class");
+      }
+    }
+    // ilaçlar: saatinde + alınmadıysa 60 dk sonra bir kez
+    for (const d of medDoses(st, t.day)) {
+      const m = toMin(d.time);
+      if (d.taken) continue;
+      if (t.min >= m && t.min < m + 10 && await once(row.user_id, "med:" + d.key, t.day)) {
+        await sendTo(row.user_id, { title: `💊 ${d.name}${d.dose ? " · " + d.dose : ""}`, body: `${d.time} dozu${d.note ? " (" + d.note.toLowerCase() + ")" : ""}. Aldıysan uygulamada "Aldım" de.`, tag: "med" }, "med");
+      } else if (t.min >= m + 60 && t.min < m + 70 && await once(row.user_id, "med2:" + d.key, t.day)) {
+        await sendTo(row.user_id, { title: `💊 ${d.name} hâlâ bekliyor`, body: `${d.time} dozunu aldın mı? Aldıysan işaretle.`, tag: "med" }, "med");
+      }
+    }
+    // yatma hatırlatması: hedef yatıştan 30 dk önce (uyuyorsa değil)
+    const sl = st.health?.sleep;
+    const bed = sl?.bed || st.me?.bed;
+    if (bed && sl?.remind !== false && !sl?.cur) {
+      const b = toMin(bed), r = (b - 30 + 1440) % 1440;
+      const inR = t.min >= r && t.min < r + 10;
+      // gece yarısından sonraki yatışlar bir önceki günün "gecesi"dir
+      const night = b < 360 && t.min >= r && r < 360 ? addDay(t.day, -1) : t.day;
+      if (inR && await once(row.user_id, "bed", night)) {
+        await sendTo(row.user_id, { title: `🌙 30 dk sonra yatma vakti (${bed})`, body: "Ekranı kıs, yarını hazırla. Yatınca uygulamada \"Yatıyorum\" de.", tag: "bed" }, "bed");
       }
     }
     // sınavdan önceki akşam 20:00
@@ -209,6 +248,10 @@ async function hook(token: string, event: string) {
   if (!token || token.length < 16) return json({ ok: false, error: "token" }, 400);
   const { data: row } = await db.from("user_state").select("user_id, data").eq("data->notify->>hookToken", token).maybeSingle();
   if (!row) return json({ ok: false, error: "token bulunamadı" }, 404);
+  if (event === "sleep" || event === "wake") {
+    await db.from("inbox").insert({ user_id: row.user_id, kind: event });
+    return json({ ok: true, logged: event });
+  }
   const cfg = settingsOf(row.data).ig;
   await db.from("push_queue").delete().eq("user_id", row.user_id).eq("tag", "ig").eq("sent", false);
   if (event === "close") return json({ ok: true, cleared: true });
@@ -261,6 +304,12 @@ Deno.serve(async (req) => {
       if (body.tag) await db.from("push_queue").delete().eq("user_id", user.id).eq("tag", body.tag).eq("sent", false);
       await db.from("push_queue").insert({ user_id: user.id, send_at: at.toISOString(), title: String(body.title || "Bir Ben").slice(0, 120), body: String(body.body || "").slice(0, 300), tag: body.tag || null });
       return json({ ok: true });
+    }
+    if (a === "inbox") {
+      const { data } = await db.from("inbox").select("id, kind, at").eq("user_id", user.id).order("at").limit(50);
+      const ids = (data || []).map((r) => r.id);
+      if (ids.length) await db.from("inbox").delete().in("id", ids);
+      return json({ events: (data || []).map((r) => ({ kind: r.kind, at: r.at })) });
     }
     if (a === "cancel") {
       await db.from("push_queue").delete().eq("user_id", user.id).eq("tag", body.tag || "").eq("sent", false);

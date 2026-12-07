@@ -7,6 +7,7 @@ import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, BEARD_COLOR
 import { cap, allActivities, STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BLOCKERS, BLOCKER_TIPS, MOTIVE_Q, INJURY_REGIONS, CHORE_PRESETS, PEAK_WINDOWS, buildProfile, suggestions, pairingTip } from "./persona.js";
 import { freshSchool, classesOn, absences, defaultAbsLimit, upcomingExams, examTitle, addDaysK, toMin, EXAM_KINDS, COURSE_COLORS, PRESET_DEU_RIDVAN, PRESET_EXTRA_EXAMS, DEYSIS_URL, attendanceStats, PRESET_DEYSIS, periodsOf } from "./school.js";
 import { freshFree, TRACKERS, trackerLabel, FEELINGS, PLACES, ALTERNATIVES, initFromProfile, cigTarget, cigStats, alcStats, socStats, shieldStats, triggerInsights, hashPin } from "./freedom.js";
+import { freshHealth, wakeTimesFrom, bedTimesFor, cyclesForGoal, finishSleep, sleepMin, sleepXp, sleepStats, dosesOn, medAdherence, applyEvents, hm, durText, FALL } from "./health.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -21,6 +22,7 @@ const wday = (k) => (parseKey(k).getDay() + 6) % 7; // 0 = Pazartesi
 const DAYS = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
 const MONTHS = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
 const DAYS_LONG = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
+const hms = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
 const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`; };
 const fmtDate = (k) => { const d = parseKey(k); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${DAYS_LONG[wday(k)]}`; };
 
@@ -115,6 +117,7 @@ const fresh = () => ({
   meta: { updatedAt: 0, syncedUser: null, lastRoll: null, shieldAt: null },
   school: freshSchool(),
   free: null,
+  health: null,
   me: null, meDraft: null, statXp: null, shields: 1, shieldDays: {}, penaltyDays: {}, chores: [],
   prefs: { theme: "auto", lat: DEFAULT_PLACE.lat, lon: DEFAULT_PLACE.lon, place: DEFAULT_PLACE.place },
   avatar: { ...DEFAULT_AVATAR },
@@ -152,6 +155,7 @@ function normalize(raw) {
     o.statXp.odak += Math.round((o.stats?.focusMin || 0) * 0.6);
   }
   o.notify.ig = Object.assign(fresh().notify.ig, o.notify.ig);
+  if (o.health) { const fh = freshHealth(); o.health = Object.assign(fh, o.health); o.health.sleep = Object.assign(freshHealth().sleep, o.health.sleep); }
   return o;
 }
 let S;
@@ -1065,7 +1069,9 @@ function renderToday() {
     <p class="small muted" style="margin:6px 0 10px">~10 dakikalık test: sınıfın, zayıf noktan, sana özel XP kuralları ve öneriler.${S.meDraft ? " Kaldığın yerden devam edebilirsin." : ""}</p>
     <button class="btn sm" data-a="persona-open">${S.meDraft ? "Devam et" : "Teste başla"}</button></div>` : ""}
   ${nudge}
+  ${sleepCard()}
   ${focusCard}
+  ${medsCard()}
   ${workoutCard}
   ${freeEnsure() && freeCheckinCard()}
   ${todaySchool()}
@@ -1138,12 +1144,200 @@ function taskForm() {
 }
 
 /* ---------- Spor ---------- */
+/* ---------- Uyku & Sağlık ---------- */
+function healthEnsure() {
+  if (!S.health) S.health = freshHealth();
+  return S.health;
+}
+const sleepGoal = () => +(S.health?.sleep.goal || S.me?.sleepGoal || 8);
+const targetBed = () => S.health?.sleep.bed || S.me?.bed || "";
+const targetWake = () => S.health?.sleep.wake || S.me?.wake || "08:00";
+const Q_LABEL = { iyi: "😊 Dinç", orta: "😐 İdare", kotu: "😵 Yorgun" };
+
+function sleepCard() {
+  const h = healthEnsure(), hr = new Date().getHours(), k = dkey();
+  if (h.sleep.cur) {
+    return `<div class="card mt cyan-glow"><div class="row between"><div class="grow"><div class="label" style="color:var(--info)">Uyku · ${hm(new Date(h.sleep.cur))}'dan beri</div>
+      <div class="px-font" style="font-size:28px;font-weight:700;font-variant-numeric:tabular-nums" data-sinceh="${h.sleep.cur}">${hms(Date.now() - h.sleep.cur)}</div></div>
+      <button class="btn sm gold" data-a="sleep-wake">Uyandım ☀️</button></div>
+      <button class="btn ghost sm mt" data-a="sleep-cancel" style="width:100%">Yanlış bastım, iptal</button></div>`;
+  }
+  const tb = targetBed();
+  const evening = hr >= 21 || hr < 4;
+  if (evening) {
+    const opts = wakeTimesFrom(Date.now()).slice(0, 3);
+    return `<div class="card mt"><div class="row between"><div class="grow"><div class="label">Uyku${tb ? ` · hedef yatış ${tb}` : ""}</div>
+      <b class="px-font" style="font-size:16px">Yatmaya hazır mısın?</b>
+      <div class="tiny muted">Şimdi yatarsan dinç kalkış: ${opts.map((o) => `<b>${o.at}</b>`).join(" · ")}</div></div>
+      <button class="btn sm" data-a="sleep-start">Yatıyorum 🌙</button></div></div>`;
+  }
+  if (hr >= 4 && hr < 14 && !h.sleep.log[k]) {
+    return `<div class="card mt"><div class="row between"><div class="grow"><div class="label">Uyku</div><b class="px-font" style="font-size:16px">Dün gece kaç saat uyudun?</b>
+      <div class="tiny muted">Butona basmayı unuttuysan saatleri elle gir · +XP</div></div>
+      <button class="btn sm ghost" data-a="sleep-manual">Gir</button></div></div>`;
+  }
+  return "";
+}
+function medsCard() {
+  const h = healthEnsure();
+  if (!h.meds.length) return "";
+  const k = dkey(), now = new Date().getHours() * 60 + new Date().getMinutes();
+  const list = dosesOn(h, k);
+  if (!list.length) return "";
+  const show = list.filter((d) => !d.taken && toMin(d.time) <= now + 60);
+  const done = list.filter((d) => d.taken).length;
+  if (!show.length) return done === list.length
+    ? `<div class="quest done mt"><div class="ic">💊</div><div class="grow"><div class="t">İlaçlar tamam</div><div class="meta"><span>${done}/${list.length} doz</span></div></div><div class="check">✓</div></div>` : "";
+  return `<div class="section-title"><h2>İlaç</h2><span class="small muted">${done}/${list.length}</span></div>` + show.map((d) => doseRow(d, k, now)).join("");
+}
+function doseRow(d, k, now = 1e9) {
+  const late = !d.taken && k === dkey() && now - toMin(d.time) > 60;
+  return `<div class="quest ${d.taken ? "done" : ""}" data-a="med-take" data-k="${k}" data-id="${d.key}">
+    <div class="bar" style="background:var(--info)"></div><div class="ic">💊</div>
+    <div class="grow"><div class="t">${esc(d.med.name)}${d.med.dose ? ` <span class="muted small">· ${esc(d.med.dose)}</span>` : ""}</div>
+    <div class="meta"><span>⏰ ${d.time}</span>${d.med.note ? `<span>${esc(d.med.note)}</span>` : ""}${late ? `<span class="red">Gecikti</span>` : ""}${d.taken ? `<span>${hm(new Date(d.taken))}'de alındı</span>` : `<span class="xp-tag">+5 XP</span>`}</div></div>
+    <div class="check">${d.taken ? "✓" : ""}</div></div>`;
+}
+
+function renderSleep() {
+  const h = healthEnsure(), k = dkey(), g = sleepGoal(), tb = targetBed(), tw = targetWake();
+  UI.calc ||= "kalk";
+  UI.calcWake ||= tw;
+  const st = sleepStats(h, k, g, tb);
+  const bars = [];
+  for (let i = 6; i >= 0; i--) {
+    const dk = addDaysK(k, -i), e = h.sleep.log[dk], m = e ? sleepMin(e) : 0;
+    const pct = Math.min(100, Math.round((m / (10 * 60)) * 100));
+    bars.push(`<div class="sbar"><div class="tiny muted">${m ? (m / 60).toFixed(1) : "–"}</div><div class="col"><div style="height:${pct}%;background:${m >= g * 60 - 30 ? "var(--ok)" : m ? "var(--warn)" : "transparent"}"></div><i style="bottom:${(g / 10) * 100}%"></i></div><div class="tiny muted">${DAYS[(parseKey(dk).getDay() + 6) % 7]}</div></div>`);
+  }
+  const recent = Object.keys(h.sleep.log).sort().reverse().slice(0, 7);
+  return `
+  ${sleepCard() || `<div class="card mt"><div class="row between"><div class="grow"><b>🌙 Uyku</b><div class="tiny muted">Yatarken "Yatıyorum", kalkınca "Uyandım" — ya da Kestirme ile otomatik.</div></div><button class="btn sm" data-a="sleep-start">Yatıyorum</button></div></div>`}
+  <div class="card mt"><div class="row between"><div class="label">Son 7 gece</div><span class="tiny muted">çizgi = ${g} sa hedef</span></div>
+    <div class="sbars">${bars.join("")}</div>
+    ${st ? `<div class="chips mt"><span class="chip">Ort. <b>${durText(st.avg)}</b></span><span class="chip">Ort. yatış <b>${st.avgBed}</b></span><span class="chip">Hedef <b>${st.hit}/${st.count}</b></span>${st.debt >= 60 ? `<span class="chip">Uyku borcu <b>${durText(st.debt)}</b></span>` : ""}</div>
+      ${st.count >= 3 && st.spread > 60 ? `<p class="tiny muted" style="margin:8px 0 0">Yatış saatin gece gece ~${Math.round(st.spread / 6) * 6 || st.spread} dk oynuyor. Süreden önce düzenli saat, sabah dinçliğini daha çok etkiler.</p>` : ""}` : `<p class="small muted" style="margin:8px 0 0">İlk geceni kaydettiğinde burada grafiğin çıkar.</p>`}
+  </div>
+
+  <div class="section-title"><h2>Hesaplayıcı</h2><span class="tiny muted">90 dk döngü · ${FALL} dk dalma</span></div>
+  <div class="card">
+    <div class="seg"><button data-a="calcmode" data-v="kalk" class="${UI.calc === "kalk" ? "on" : ""}">Şu saatte kalkacağım</button><button data-a="calcmode" data-v="yat" class="${UI.calc === "yat" ? "on" : ""}">Şimdi yatarsam</button></div>
+    ${UI.calc === "kalk" ? `<label class="f"><span>Kalkış saati</span><input type="time" data-calc="1" value="${esc(UI.calcWake)}"></label><div id="calc-out">${calcOut()}</div>`
+      : `<div class="mt">${wakeTimesFrom(Date.now()).map((o) => `<div class="row between calcrow"><span class="px-font" style="font-size:22px">${o.at}</span><span class="small muted">${o.cycles} döngü · ${o.hours} sa</span></div>`).join("")}</div>
+         <p class="tiny muted" style="margin:8px 0 0">Döngü sonunda uyanmak, döngü ortasında uyanmaktan çok daha az sersemletir.</p>`}
+  </div>
+
+  ${recent.length ? `<div class="section-title"><h2>Kayıtlar</h2></div>${recent.map((dk) => { const e = h.sleep.log[dk]; return `<div class="quest" data-a="sleep-edit" data-k="${dk}"><div class="ic">${e.src === "kestirme" ? "📲" : e.src === "manuel" ? "✍️" : "🌙"}</div>
+    <div class="grow"><div class="t">${fmtDate(dk).split(" ").slice(0, 2).join(" ")} · ${durText(sleepMin(e))}</div><div class="meta"><span>${hm(new Date(e.bed))} → ${hm(new Date(e.wake))}</span>${e.q ? `<span>${Q_LABEL[e.q]}</span>` : ""}${h.sleep.xpGiven[dk] ? `<span class="xp-tag">+${h.sleep.xpGiven[dk]} XP</span>` : ""}</div></div><span class="muted">›</span></div>`; }).join("")}` : ""}
+
+  <div class="section-title"><h2>Ayarlar</h2></div>
+  <div class="card"><div class="small">Hedef: <b>${g} saat</b> · yatış <b>${tb || "—"}</b> · kalkış <b>${tw}</b> · hatırlatma <b>${h.sleep.remind ? "açık" : "kapalı"}</b></div>
+    <div class="row mt"><button class="btn ghost sm grow" data-a="sleep-settings">⚙️ Hedefler</button><button class="btn ghost sm grow" data-a="sleep-shortcut">📲 Otomatik kayıt</button></div></div>
+  <div style="height:8px"></div>`;
+}
+function calcOut() {
+  const g = sleepGoal(), best = cyclesForGoal(g);
+  return bedTimesFor(UI.calcWake || targetWake()).map((o) => `<div class="row between calcrow ${o.cycles === best ? "best" : ""}"><span class="px-font" style="font-size:22px">${o.at}</span><span class="small muted">${o.cycles} döngü · ${o.hours} sa${o.cycles === best ? " · senin hedefin" : ""}</span></div>`).join("")
+    + `<p class="tiny muted" style="margin:8px 0 0">Bu saatlerde <b>uykuya dalmış</b> olmak için ~${FALL} dk önce yatakta ol.</p>`;
+}
+function sleepResult() {
+  const h = S.health, e = h.sleep.log[F.k], r = sleepXp(e, sleepGoal(), targetBed());
+  return `<div class="row between"><h2>☀️ Günaydın</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <div class="center mt2"><div class="label">Uyku süren</div><div class="px-font" style="font-size:34px;font-weight:700">${durText(r.dur)}</div>
+  <div class="small muted">${hm(new Date(e.bed))} → ${hm(new Date(e.wake))}</div>
+  <div class="chips" style="justify-content:center;margin-top:10px">${r.tags.map((t) => `<span class="chip">${t}</span>`).join("")}</div></div>
+  <label class="f mt2"><span>Nasıl uyandın?</span>${seg("q", Object.entries(Q_LABEL), F.q || "")}</label>
+  <button class="btn block mt2" data-a="sleep-q-save">Tamam</button><div style="height:12px"></div>`;
+}
+function sleepManualForm() {
+  return `<div class="row between"><h2>${F.edit ? "Uyku kaydı" : "Dün gece"}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <p class="small muted">${fmtDate(F.k)} sabahı biten uyku.</p>
+  <div class="row"><label class="f grow"><span>Yattım</span>${inp("bedT", "time")}</label><label class="f grow"><span>Kalktım</span>${inp("wakeT", "time")}</label></div>
+  <label class="f"><span>Nasıl uyandın?</span>${seg("q", Object.entries(Q_LABEL), F.q || "")}</label>
+  <button class="btn block mt2" data-a="sleep-manual-save">Kaydet</button>
+  ${F.edit ? `<button class="btn danger block mt" data-a="sleep-del">Kaydı sil</button>` : ""}<div style="height:12px"></div>`;
+}
+function sleepSettingsForm() {
+  return `<div class="row between"><h2>🌙 Uyku hedefleri</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <label class="f"><span>Hedef uyku süresi</span>${seg("goal", [["6", "6 sa"], ["7", "7 sa"], ["7.5", "7,5"], ["8", "8 sa"], ["9", "9 sa"]], F.goal)}</label>
+  <div class="row"><label class="f grow"><span>Hedef yatış</span>${inp("bed", "time")}</label><label class="f grow"><span>Hedef kalkış</span>${inp("wake", "time")}</label></div>
+  <div class="note">Kalkışa göre önerilen yatış (dinç uyanmak için): ${bedTimesFor(F.wake || "08:00").map((o) => `<b>${o.at}</b> (${o.hours} sa)`).join(" · ")}</div>
+  <label class="f mt"><span>Yatma hatırlatması (30 dk önce bildirim)</span>${seg("remind", [["1", "Açık"], ["0", "Kapalı"]], F.remind)}</label>
+  <p class="tiny muted">Zamanında yatarsan (±30 dk) +10 XP, hedef süreyi doldurursan +15 XP.</p>
+  <button class="btn block mt2" data-a="sleep-settings-save">Kaydet</button><div style="height:12px"></div>`;
+}
+function sleepShortcutForm() {
+  if (!S.notify.hookToken) { S.notify.hookToken = newToken(); save(); }
+  const u = (e) => `${FN}?a=hook&t=${S.notify.hookToken}&e=${e}`;
+  return `<div class="row between"><h2>📲 Otomatik uyku kaydı</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <p class="small muted">Butonlara basmayı unutursan diye: iPhone uyku odağını açtığında "yattı", alarmı kapattığında "uyandı" diye uygulamaya haber versin. Uygulamayı açtığında kayıt kendiliğinden düşer.</p>
+  ${cloud.user ? "" : `<div class="note" style="border-color:var(--warn)">Bunun için önce Ben sekmesinden buluta giriş yapmalısın.</div>`}
+  <ol class="small" style="padding-left:18px;line-height:1.6">
+    <li><b>Kestirmeler</b> → <b>Otomasyon</b> → <b>＋</b> → <b>Odak</b> → <b>Uyku</b> → <b>Açıldığında</b> → <b>Hemen Çalıştır</b></li>
+    <li><b>Yeni Boş Otomasyon</b> → <b>"URL'nin İçeriğini Al"</b> → aşağıdaki <b>YATTIM</b> linki</li>
+    <li>Yeni otomasyon → <b>Alarm</b> → <b>Durdurulduğunda</b> → sabah alarmını seç → <b>Hemen Çalıştır</b> → <b>UYANDIM</b> linki<br><span class="tiny muted">Alarm kurmuyorsan: Odak → Uyku → <b>Kapandığında</b> da olur.</span></li>
+  </ol>
+  <label class="f"><span>YATTIM linki</span><div class="row"><input type="text" readonly value="${esc(u("sleep"))}"><button class="btn sm cyan" data-a="copy" data-v="${esc(u("sleep"))}">Kopyala</button></div></label>
+  <label class="f"><span>UYANDIM linki</span><div class="row"><input type="text" readonly value="${esc(u("wake"))}"><button class="btn sm cyan" data-a="copy" data-v="${esc(u("wake"))}">Kopyala</button></div></label>
+  <p class="tiny muted">1 saatten kısa ya da 16 saatten uzun kayıtlar yok sayılır. Linkler Instagram linkleriyle aynı gizli anahtarı kullanır.</p><div style="height:12px"></div>`;
+}
+
+function renderMeds() {
+  const h = healthEnsure(), k = dkey();
+  const list = dosesOn(h, k), ad = medAdherence(h, k);
+  const now = new Date().getHours() * 60 + new Date().getMinutes();
+  return `
+  ${h.meds.length ? `${list.length ? `<div class="section-title"><h2>Bugün</h2><span class="small muted">${list.filter((d) => d.taken).length}/${list.length}</span></div>${list.map((d) => doseRow(d, k, now)).join("")}` : `<div class="card mt small muted">Bugün planlı doz yok.</div>`}
+    ${ad ? `<div class="card mt"><div class="row between"><span class="label">Son 7 gün düzen</span><b class="${ad.pct >= 90 ? "green" : ad.pct < 70 ? "red" : ""}">%${ad.pct}</b></div><div class="progress-mini mt"><div style="width:${ad.pct}%"></div></div><div class="tiny muted" style="margin-top:6px">${ad.took}/${ad.plan} doz alındı</div></div>` : ""}
+    <div class="section-title"><h2>İlaçlarım</h2><button class="btn sm ghost" data-a="med-new">＋ Ekle</button></div>
+    ${h.meds.map((m) => `<div class="quest ${m.paused ? "done" : ""}" data-a="med-edit" data-id="${m.id}"><div class="ic">💊</div><div class="grow"><div class="t">${esc(m.name)}${m.dose ? ` <span class="muted small">· ${esc(m.dose)}</span>` : ""}</div>
+      <div class="meta"><span>⏰ ${(m.times || []).join(", ")}</span><span>${m.days?.length && m.days.length < 7 ? m.days.map((d) => DAYS[d]).join(" ") : "Her gün"}</span>${m.end ? `<span>${fmtShort(m.end)}'e kadar</span>` : ""}${m.paused ? `<span>Durduruldu</span>` : ""}</div></div><span class="muted">›</span></div>`).join("")}`
+  : `<div class="card glow center mt" style="padding:24px 18px"><div style="font-size:34px">💊</div><b class="px-font" style="font-size:17px">İlaç hatırlatıcı</b>
+      <p class="small muted" style="margin:6px 0 12px">Saatinde bildirim gelir, "Aldım" dersin. Almadıysan 1 saat sonra bir kez daha hatırlatır.</p><button class="btn" data-a="med-new">＋ İlaç ekle</button></div>`}
+  <p class="tiny muted center mt2">Bu bir hatırlatıcıdır; doz ve kullanım için doktorunun ya da eczacının söylediği geçerlidir.</p><div style="height:8px"></div>`;
+}
+function medForm() {
+  return `<div class="row between"><h2>${F.id ? "İlacı düzenle" : "Yeni ilaç"}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <label class="f"><span>İlaç adı</span>${inp("name", "text", "Örn: D vitamini")}</label>
+  <label class="f"><span>Doz (isteğe bağlı)</span>${inp("dose", "text", "Örn: 1 tablet")}</label>
+  <label class="f"><span>Kaç kez?</span>${seg("n", [["1", "1×"], ["2", "2×"], ["3", "3×"], ["4", "4×"]], F.n)}</label>
+  <div class="row">${Array.from({ length: +F.n }, (_, i) => `<label class="f grow"><span>${i + 1}. saat</span>${inp("t" + i, "time")}</label>`).join("")}</div>
+  <label class="f"><span>Günler (boş = her gün)</span>${daysSeg("days", F.days)}</label>
+  <div class="row"><label class="f grow"><span>Başlangıç</span>${inp("start", "date")}</label><label class="f grow"><span>Bitiş (isteğe bağlı)</span>${inp("end", "date")}</label></div>
+  <label class="f"><span>Not</span>${seg("note", [["", "Yok"], ["Aç karnına", "Aç karnına"], ["Tok karnına", "Tok karnına"], ["Yemekle", "Yemekle"]], F.note || "")}</label>
+  <button class="btn block mt2" data-a="med-save">${F.id ? "Kaydet" : "Ekle"}</button>
+  ${F.id ? `<button class="btn ghost block mt" data-a="med-pause">${F.paused ? "Devam ettir" : "Durdur (kayıtlar kalır)"}</button><button class="btn danger block mt" data-a="med-del">Sil</button>` : ""}<div style="height:12px"></div>`;
+}
+function sleepFinish(k, src) {
+  const h = S.health, e = h.sleep.log[k], r = sleepXp(e, sleepGoal(), targetBed());
+  const prev = h.sleep.xpGiven[k] || 0, delta = r.xp - prev;
+  h.sleep.xpGiven[k] = r.xp;
+  addStat("beden", delta);
+  if (delta > 0) grant(delta, Math.round(delta / 3), "Uyku"); else { S.xp = Math.max(0, S.xp + delta); save(); }
+  return r;
+}
+let inboxBusy = false;
+async function pullInbox() {
+  if (inboxBusy || !cloud.user || !S.notify.hookToken) return;
+  inboxBusy = true;
+  try {
+    const r = await fn("inbox", {});
+    const evs = (r?.events || []).map((e) => ({ kind: e.kind, at: Date.parse(e.at) }));
+    if (!evs.length) return;
+    healthEnsure();
+    const { changed, done } = applyEvents(S.health, evs);
+    if (done) { sleepFinish(done, "kestirme"); toast(`📲 Uyku kaydedildi: ${durText(sleepMin(S.health.sleep.log[done]))}`); }
+    else if (changed) save();
+    if (changed && !sheetFn) render();
+  } catch { /* sunucu fonksiyonu eski olabilir */ } finally { inboxBusy = false; }
+}
+
 function renderFit() {
   UI.fitTab ||= "spor";
-  const tabs = [["spor", "Spor"], ["ozgurluk", "Özgürlük"]];
+  const tabs = [["spor", "Spor"], ["uyku", "Uyku"], ["ilac", "İlaç"], ["ozgurluk", "Özgürlük"]];
   return `<div class="topbar"><h1>Gelişim</h1>${UI.fitTab === "spor" && S.fitness.program ? `<span class="chip">${GOALS[S.fitness.program.goal].emoji} ${GOALS[S.fitness.program.goal].label}</span>` : ""}</div>
     <div class="seg">${tabs.map(([k, l]) => `<button data-a="ftab" data-v="${k}" class="${UI.fitTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
-    ${UI.fitTab === "ozgurluk" ? renderFreedom() : `<div class="mt">${fitSpor()}</div>`}`;
+    ${UI.fitTab === "ozgurluk" ? renderFreedom() : UI.fitTab === "uyku" ? renderSleep() : UI.fitTab === "ilac" ? renderMeds() : `<div class="mt">${fitSpor()}</div>`}`;
 }
 function fitSpor() {
   const fit = S.fitness, p = fit.program;
@@ -1316,7 +1510,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.3</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.4</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -1677,6 +1871,91 @@ const A = {
     }, () => { el.disabled = false; toast("Konum alınamadı, İzmir kullanılıyor"); }, { timeout: 10000, maximumAge: 864e5 });
   },
   ftab: (el) => { UI.fitTab = el.dataset.v; render(); },
+  calcmode: (el) => { UI.calc = el.dataset.v; render(); },
+  "sleep-start": () => {
+    healthEnsure().sleep.cur = Date.now(); save(); render();
+    toast("İyi geceler 🌙 Telefonu bırak.");
+  },
+  "sleep-cancel": () => { S.health.sleep.cur = null; save(); render(); },
+  "sleep-wake": () => {
+    const h = S.health, bed = h.sleep.cur, now = Date.now();
+    if (!bed) return;
+    if (now - bed < 60 * 60000) { if (!confirm("1 saatten kısa sürdü. Yine de uyku olarak kaydedilsin mi?")) { h.sleep.cur = null; save(); return render(); } }
+    const k = finishSleep(h, bed, now, "buton");
+    sleepFinish(k);
+    render();
+    F = { k, q: "" }; openSheet(sleepResult);
+  },
+  "sleep-q-save": () => { if (F.q) { S.health.sleep.log[F.k].q = F.q; save(); } closeSheet(); render(); },
+  "sleep-manual": () => {
+    const k = dkey();
+    F = { k, bedT: targetBed() || "00:00", wakeT: hm(new Date()) < targetWake() ? hm(new Date()) : targetWake(), q: "" };
+    openSheet(sleepManualForm);
+  },
+  "sleep-edit": (el) => {
+    const k = el.dataset.k, e = S.health.sleep.log[k];
+    F = { k, edit: true, bedT: hm(new Date(e.bed)), wakeT: hm(new Date(e.wake)), q: e.q || "" };
+    openSheet(sleepManualForm);
+  },
+  "sleep-manual-save": () => {
+    if (!F.bedT || !F.wakeT) return toast("İki saati de gir");
+    const wake = parseKey(F.k); const [wh, wm] = F.wakeT.split(":").map(Number); wake.setHours(wh, wm, 0, 0);
+    const bed = new Date(wake); const [bh, bm] = F.bedT.split(":").map(Number); bed.setHours(bh, bm, 0, 0);
+    if (bed >= wake) bed.setDate(bed.getDate() - 1);
+    const dur = (wake - bed) / 60000;
+    if (dur < 60 || dur > 16 * 60) return toast("Süre 1-16 saat arasında olmalı");
+    const h = S.health;
+    h.sleep.log[F.k] = { bed: +bed, wake: +wake, src: F.edit ? h.sleep.log[F.k]?.src || "manuel" : "manuel", q: F.q || "" };
+    closeSheet();
+    sleepFinish(F.k);
+    render();
+  },
+  "sleep-del": () => {
+    if (!confirm("Bu uyku kaydı silinsin mi?")) return;
+    const h = S.health, k = F.k, x = h.sleep.xpGiven[k] || 0;
+    delete h.sleep.log[k]; delete h.sleep.xpGiven[k];
+    S.xp = Math.max(0, S.xp - x); addStat("beden", -x);
+    closeSheet(); save(); render();
+  },
+  "sleep-settings": () => { const s = healthEnsure().sleep; F = { goal: String(sleepGoal()), bed: targetBed() || "00:00", wake: targetWake(), remind: s.remind ? "1" : "0" }; openSheet(sleepSettingsForm); },
+  "sleep-settings-save": () => {
+    const s = S.health.sleep;
+    s.goal = +F.goal; s.bed = F.bed; s.wake = F.wake; s.remind = F.remind === "1";
+    UI.calcWake = F.wake;
+    closeSheet(); save(); render(); toast("Uyku hedeflerin kaydedildi");
+  },
+  "sleep-shortcut": () => { F = {}; openSheet(sleepShortcutForm); },
+  "med-new": () => { F = { name: "", dose: "", n: "1", t0: "09:00", t1: "21:00", t2: "14:00", t3: "18:00", days: [], start: dkey(), end: "", note: "" }; openSheet(medForm); },
+  "med-edit": (el) => {
+    const m = S.health.meds.find((x) => x.id === el.dataset.id);
+    F = { ...m, n: String(m.times.length), days: [...(m.days || [])], end: m.end || "", note: m.note || "", ...Object.fromEntries(m.times.map((t, i) => ["t" + i, t])) };
+    openSheet(medForm);
+  },
+  "med-save": () => {
+    const name = cap((F.name || "").trim());
+    if (!name) return toast("İlaç adını yaz");
+    const times = [...new Set(Array.from({ length: +F.n }, (_, i) => F["t" + i]).filter(Boolean))].sort();
+    if (!times.length) return toast("En az bir saat seç");
+    if (F.end && F.end < F.start) return toast("Bitiş başlangıçtan önce olamaz");
+    const h = healthEnsure();
+    const m = { id: F.id || uid(), name, dose: (F.dose || "").trim(), times, days: (F.days || []).length === 7 ? [] : [...(F.days || [])].sort(), start: F.start || dkey(), end: F.end || "", note: F.note || "", paused: !!F.paused };
+    const i = h.meds.findIndex((x) => x.id === m.id);
+    if (i >= 0) h.meds[i] = m; else h.meds.push(m);
+    closeSheet(); save(); render();
+    toast(cloud.user && S.notify.enabled ? "Kaydedildi. Saatinde bildirim gelecek 🔔" : "Kaydedildi. Bildirim için Ben → Bildirimler'i aç");
+  },
+  "med-pause": () => { const m = S.health.meds.find((x) => x.id === F.id); m.paused = !m.paused; closeSheet(); save(); render(); },
+  "med-del": () => { if (!confirm("İlaç silinsin mi? Geçmiş kayıtlar kalır.")) return; S.health.meds = S.health.meds.filter((x) => x.id !== F.id); closeSheet(); save(); render(); },
+  "med-take": (el) => {
+    const h = S.health, k = el.dataset.k, key = el.dataset.id;
+    h.medLog[k] ||= {};
+    if (h.medLog[k][key]) {
+      delete h.medLog[k][key]; S.xp = Math.max(0, S.xp - 5); addStat("beden", -5); save();
+    } else {
+      h.medLog[k][key] = Date.now(); addStat("beden", 5); grant(5, 1, "İlaç");
+    }
+    render();
+  },
   "free-checkin": (el) => {
     freeEnsure();
     const k = el.dataset.k || dkey(), v = S.free.log[k] || {};
@@ -1988,6 +2267,7 @@ document.addEventListener("click", (e) => {
 document.addEventListener("input", (e) => {
   const t = e.target;
   if (t.dataset.in) F[t.dataset.in] = t.value;
+  if (t.dataset.calc) { UI.calcWake = t.value; const o = $("#calc-out"); if (o) o.innerHTML = calcOut(); }
   if (t.dataset.set) {
     const [i, j, f] = t.dataset.set.split(".");
     S.fitness.active.ex[+i].sets[+j][f] = t.value;
@@ -2019,6 +2299,7 @@ setInterval(() => {
     if (end <= now && el.dataset.kind === "urge") { el.removeAttribute("data-end"); el.textContent = "Bitti"; navigator.vibrate?.([200, 100, 200]); toast("Dalga geçti. Nasıl hissediyorsun?"); }
   });
   document.querySelectorAll("[data-since]").forEach((el) => (el.textContent = mmss(now - +el.dataset.since)));
+  document.querySelectorAll("[data-sinceh]").forEach((el) => (el.textContent = hms(now - +el.dataset.sinceh)));
   if (UI.restEnd) {
     const left = UI.restEnd - now;
     const t = $("#rest-t");
@@ -2028,7 +2309,8 @@ setInterval(() => {
   if (dkey() !== UI.lastDay) { UI.lastDay = dkey(); rollover(); render(); }
   if (applyTheme(S.prefs) && !sheetFn) render();
 }, 1000);
-document.addEventListener("visibilitychange", () => { if (document.hidden) UI.freeUnlocked = false; if (!document.hidden && !sheetFn) render(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) UI.freeUnlocked = false; if (!document.hidden) { pullInbox(); if (!sheetFn) render(); } });
+setTimeout(pullInbox, 2500);
 
 /* ---------------- Başlat ---------------- */
 applyTheme(S.prefs);

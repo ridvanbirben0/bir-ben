@@ -353,3 +353,13 @@ button, a, [data-a] { touch-action: manipulation; }
 .pinpad button { min-height: 64px; border-radius: var(--r); background: var(--surf); border: 2px solid var(--line); font-family: var(--px); font-size: 24px; font-weight: 700; color: var(--ink); }
 .pinpad button:active { background: var(--surf2); }
 .btn.sos { border-color: var(--warn); color: var(--warn); }
+
+/* uyku */
+.sbars{display:flex;gap:6px;align-items:flex-end;margin-top:10px}
+.sbar{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px}
+.sbar .col{position:relative;width:100%;height:96px;background:var(--surf2);border:1px solid var(--line);overflow:hidden}
+.sbar .col>div{position:absolute;left:0;right:0;bottom:0}
+.sbar .col>i{position:absolute;left:0;right:0;border-top:1px dashed var(--muted);opacity:.7}
+.calcrow{padding:8px 2px;border-bottom:1px dashed var(--line)}
+.calcrow:last-of-type{border-bottom:0}
+.calcrow.best .px-font{color:var(--acc)}
