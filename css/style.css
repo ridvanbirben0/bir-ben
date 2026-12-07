@@ -317,3 +317,9 @@ details summary { cursor: pointer; }
 .quick button span { font-size: 12px; color: var(--muted); }
 .seg.grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .seg.grid4 button { padding: 8px 4px; font-size: 13px; }
+.wardrobe { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.ward { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 2px 6px; background: var(--field); border: 2px solid var(--line); border-radius: var(--r); }
+.ward.on { border-color: var(--acc); background: var(--surf2); }
+.ward svg { height: 54px; width: auto; }
+.ward span { font-size: 10.5px; font-weight: 600; line-height: 1.15; text-align: center; color: var(--ink); }
+.ward i { position: absolute; top: 3px; right: 4px; font-style: normal; font-family: var(--px); font-size: 9px; color: var(--muted); }

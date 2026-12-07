@@ -3,7 +3,7 @@ import {
   EX, GOALS, LEVEL_NAMES, WARMUP, assessLevel, generateProgram, exName, loadLabel, targetText, applyProgression,
 } from "./fitness.js";
 import { PAL, applyTheme, currentTheme, greeting, sunText, DEFAULT_PLACE } from "./theme.js";
-import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, DEFAULT_AVATAR } from "./avatar.js";
+import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, BEARD_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, GLASSES, HATS, OUTFITS, DEFAULT_AVATAR, PRESET_RIDVAN, normalizeAvatar, outfitFor } from "./avatar.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -116,7 +116,7 @@ function normalize(raw) {
   o.meta = Object.assign(fresh().meta, o.meta);
   o.notify = Object.assign(fresh().notify, o.notify);
   o.prefs = Object.assign(fresh().prefs, o.prefs);
-  o.avatar = Object.assign({ ...DEFAULT_AVATAR }, o.avatar);
+  o.avatar = normalizeAvatar(o.avatar);
   o.notify.ig = Object.assign(fresh().notify.ig, o.notify.ig);
   return o;
 }
@@ -359,7 +359,7 @@ function roomHtml({ editable = false } = {}) {
   return `<div class="room">
     <div class="wall" style="background:${P.wall}"></div><div class="floor" style="background:${P.floor}"></div>
     <div class="window">${win}</div>
-    <div class="char">${avatarSVG(S.avatar, 6, { sleepy, happy, athletic })}</div>
+    <div class="char">${avatarSVG(S.avatar, 6, { sleepy, happy, athletic, outfit: outfitFor(S.avatar, k), headphones: !!S.focus && Date.now() < S.focus.endAt })}</div>
     ${plant ? `<div class="plant">${plant}</div>` : ""}
     ${editable ? `<button class="icon-btn edit" data-a="avatar-open" aria-label="Karakteri düzenle">✎</button>` : ""}
   </div>`;
@@ -378,17 +378,32 @@ function render() {
 /* ---------- Karakter oluşturucu ---------- */
 function avatarEditor() {
   const a = S.avatar;
-  const sw = (key, list) => `<div class="swatches">${list.map((c, i) => `<button data-a="av" data-k="${key}" data-v="${i}" class="${a[key] === i ? "on" : ""}" style="background:${c}" aria-label="${key} ${i + 1}"></button>`).join("")}</div>`;
+  const sw = (key, list) => `<div class="swatches">${list.map((c, i) => `<button data-a="av" data-k="${key}" data-v="${i}" class="${a[key] === i ? "on" : ""}" style="background:${c || "linear-gradient(135deg," + HAIR_COLORS[a.hairColor] + " 50%, transparent 50%)"}" aria-label="${key} ${i + 1}"></button>`).join("")}</div>`;
   const opts = (key, obj) => `<div class="seg grid4">${Object.entries(obj).map(([v, o]) => `<button data-a="av" data-k="${key}" data-v="${v}" class="${a[key] === v ? "on" : ""}">${o.label}</button>`).join("")}</div>`;
-  return `<div class="av-stage mt">${avatarSVG(a, 7, { happy: true })}</div>
+  const yesNo = (key) => `<div class="seg"><button data-a="av" data-k="${key}" data-v="0" class="${a[key] ? "" : "on"}">Yok</button><button data-a="av" data-k="${key}" data-v="1" class="${a[key] ? "on" : ""}">Var</button></div>`;
+  const today = outfitFor(a, dkey());
+  const tiles = Object.entries(OUTFITS).map(([id, o]) => {
+    const on = a.autoOutfit ? a.wardrobe.includes(id) : a.outfit === id;
+    return `<button class="ward ${on ? "on" : ""}" data-a="av" data-k="${a.autoOutfit ? "wear" : "outfit"}" data-v="${id}">${avatarSVG({ ...a, hat: "yok" }, 3, { outfit: id })}<span>${o.label}</span>${o.season !== "all" ? `<i>${o.season === "summer" ? "yaz" : "kış"}</i>` : ""}</button>`;
+  }).join("");
+  const showPreset = /r[ıi]dvan/i.test(S.profile.name || "");
+  return `<div class="av-stage mt">${avatarSVG(a, 7, { happy: true, outfit: today })}</div>
+  ${showPreset ? `<button class="btn ghost block mt" data-a="av" data-k="preset" data-v="ridvan">Fotoğraflarına göre hazırlanan görünüm</button>` : ""}
   <div class="av-row"><span class="label">Ten</span>${sw("skin", SKINS)}</div>
   <div class="av-row"><span class="label">Saç</span>${opts("hair", HAIR_STYLES)}</div>
   <div class="av-row"><span class="label">Saç rengi</span>${sw("hairColor", HAIR_COLORS)}</div>
   <div class="av-row"><span class="label">Sakal</span>${opts("beard", BEARDS)}</div>
-  <div class="av-row"><span class="label">Gözlük</span><div class="seg"><button data-a="av" data-k="glasses" data-v="0" class="${a.glasses ? "" : "on"}">Yok</button><button data-a="av" data-k="glasses" data-v="1" class="${a.glasses ? "on" : ""}">Var</button></div></div>
-  <div class="av-row"><span class="label">Üst</span>${sw("shirt", SHIRTS)}</div>
+  ${a.beard !== "yok" ? `<div class="av-row"><span class="label">Sakal rengi</span>${sw("beardColor", BEARD_COLORS)}</div>` : ""}
+  <div class="av-row"><span class="label">Gözlük</span>${opts("glasses", GLASSES)}</div>
+  <div class="av-row"><span class="label">Şapka</span>${opts("hat", HATS)}</div>
+  <div class="av-row"><span class="label">Küpe</span>${yesNo("earring")}</div>
+  <div class="av-row"><span class="label">Kıyafet</span>
+    <div class="seg"><button data-a="av" data-k="autoOutfit" data-v="1" class="${a.autoOutfit ? "on" : ""}">Her gün değişsin</button><button data-a="av" data-k="autoOutfit" data-v="0" class="${a.autoOutfit ? "" : "on"}">Hep aynı</button></div>
+    <p class="tiny muted" style="margin:8px 0">${a.autoOutfit ? "Gardırobuna eklediklerin arasından her gün biri seçilir; yazlıklar yazın, kışlıklar kışın gelir. Bugün: <b style=\"color:var(--ink)\">" + OUTFITS[today].label + "</b>" : "Giymek istediğini seç."}</p>
+    <div class="wardrobe">${tiles}</div></div>
+  ${(a.autoOutfit ? a.wardrobe.includes("basit") : a.outfit === "basit") ? `<div class="av-row"><span class="label">Üst</span>${sw("shirt", SHIRTS)}</div>
   <div class="av-row"><span class="label">Alt</span>${sw("pants", PANTS)}</div>
-  <div class="av-row"><span class="label">Ayakkabı</span>${sw("shoes", SHOES)}</div>`;
+  <div class="av-row"><span class="label">Ayakkabı</span>${sw("shoes", SHOES)}</div>` : ""}`;
 }
 
 /* ---------- Karşılama ---------- */
@@ -681,7 +696,8 @@ function renderMe() {
   <div class="card room-card">${roomHtml({ editable: true })}
     <div class="room-info"><div class="row between"><span class="title-badge">LV ${li.level} · ${titleOf(li.level)}</span><span class="tiny muted">${S.xp} toplam XP</span></div>
     ${xpBlocks(li.pct)}
-    <div class="tiny muted">Sıradaki unvan: <b style="color:var(--ink)">${titleOf(Math.floor((li.level - 1) / 5) * 5 + 6)}</b> (Lv ${Math.floor((li.level - 1) / 5) * 5 + 6})${li.level < 5 ? " · Lv 3'te filiz, Lv 5'te bitkin gelir" : ""}</div></div></div>
+    <div class="tiny muted">Sıradaki unvan: <b style="color:var(--ink)">${titleOf(Math.floor((li.level - 1) / 5) * 5 + 6)}</b> (Lv ${Math.floor((li.level - 1) / 5) * 5 + 6})${li.level < 5 ? " · Lv 3'te filiz, Lv 5'te bitkin gelir" : ""}</div>
+    <div class="tiny muted">Bugünün kıyafeti: <b style="color:var(--ink)">${OUTFITS[outfitFor(S.avatar, dkey())].label}</b></div></div></div>
   <button class="card row mt" data-a="go-rewards" style="width:100%;text-align:left;color:var(--ink)"><span style="color:var(--acc)">${icon("gift", "currentColor", 3)}</span><div class="grow"><b class="px-font" style="font-size:16px">Ödüller</b><div class="tiny muted">${S.gold} altın · ${openRewards} ödül alınabilir</div></div><span class="muted px-font">›</span></button>
   <div class="section-title"><h2>İstatistik</h2></div>
   <div class="stat-grid">
@@ -1077,8 +1093,17 @@ const A = {
   "quick-workout": () => { closeSheet(); if (S.fitness.program) A["start-workout"](); else { UI.tab = "fit"; render(); } },
   "avatar-open": () => openSheet(() => `<div class="row between"><h2>Karakterin</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>${avatarEditor()}<button class="btn block mt2" data-a="close-sheet">Tamam</button><div style="height:12px"></div>`, true),
   av: (el) => {
-    const k = el.dataset.k, v = el.dataset.v;
-    S.avatar[k] = k === "glasses" ? v === "1" : (k === "hair" || k === "beard") ? v : +v;
+    const k = el.dataset.k, v = el.dataset.v, a = S.avatar;
+    if (k === "preset") Object.assign(a, JSON.parse(JSON.stringify(PRESET_RIDVAN)));
+    else if (k === "wear") {
+      a.wardrobe = a.wardrobe.includes(v) ? a.wardrobe.filter((x) => x !== v) : [...a.wardrobe, v];
+      if (!a.wardrobe.length) { a.wardrobe = [v]; toast("Gardırobunda en az bir kıyafet olmalı"); }
+    } else if (k === "autoOutfit") {
+      a.autoOutfit = v === "1";
+      if (a.autoOutfit && !a.wardrobe.length) a.wardrobe = [a.outfit];
+    } else if (k === "earring") a.earring = v === "1";
+    else if (["hair", "beard", "glasses", "hat", "outfit"].includes(k)) a[k] = v;
+    else a[k] = +v;
     save();
     if (sheetFn) rerenderSheet(); else render();
   },
