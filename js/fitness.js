@@ -18,6 +18,7 @@ export const EX = {
   lunge:        { name: "Dambıl lunge", load: "db", tip: "Adım at, arka diz yere yaklaşsın. Tekrar = her bacak." },
   split_squat:  { name: "Bulgarian split squat", load: "db", tip: "Arka ayak sandalyede. Tekrar = her bacak." },
   calf:         { name: "Calf raise", load: "db", tip: "Parmak ucuna yüksel, 1 sn tut, yavaş in." },
+  glute_bridge: { name: "Glute bridge", load: "db", tip: "Sırt üstü, dambılı kalçana koy, kalçayı sıkarak kaldır. Diz ve bel dostu." },
   plank:        { name: "Plank", load: "time", tip: "Kalça düşmesin, karın ve kalça sıkı." },
   deadbug:      { name: "Dead bug", load: "bw", tip: "Bel yere yapışık, karşı kol-bacak uzat. Tekrar = her taraf." },
   hollow:       { name: "Hollow hold", load: "time", tip: "Bel yerde, kollar ve bacaklar havada." },
@@ -72,6 +73,7 @@ function startWeights(t, goal) {
     lunge: db(row * 0.45),
     split_squat: db(row * 0.35),
     calf: db(row * 0.6),
+    glute_bridge: db(row * 0.9),
   };
 }
 
@@ -96,13 +98,38 @@ const SPLITS = {
 };
 SPLITS[3] = SPLITS[2];
 
-export function generateProgram(test, goal, days) {
+// Sakatlık bölgesine göre kaçınılacak hareketler ve kas grubu alternatifleri
+export const AVOID = {
+  omuz: ["db_ohp", "db_lateral", "ez_skull"], dirsek: ["ez_skull", "ez_curl"], bilek: ["pushup", "ez_curl"], boyun: [],
+  bel: ["db_rdl", "ez_row", "burpee"], kalca: ["lunge", "split_squat"], diz: ["lunge", "split_squat", "goblet", "jj", "burpee"], ayak: ["calf", "jj", "burpee"],
+};
+const GROUPS = [
+  ["db_floor", "pushup", "db_ohp", "db_lateral"], ["db_row", "ez_row", "db_reardelt"], ["ez_curl", "db_hammer", "ez_skull"],
+  ["goblet", "glute_bridge", "db_rdl", "lunge", "split_squat", "calf"], ["plank", "deadbug", "hollow"], ["jj", "climber", "burpee"],
+];
+const MIN_EX = { 20: 3, 30: 4, 45: 5, 60: 7 };
+function adjustKeys(keys, injuries = {}) {
+  const avoid = new Set(Object.keys(injuries).flatMap((r) => AVOID[r] || []));
+  const out = [];
+  for (const k of keys) {
+    if (!avoid.has(k)) { if (!out.includes(k)) out.push(k); continue; }
+    const grp = GROUPS.find((g) => g.includes(k)) || [];
+    const alt = grp.find((x) => !avoid.has(x) && !out.includes(x) && !keys.includes(x)) || grp.find((x) => !avoid.has(x) && !out.includes(x));
+    if (alt) out.push(alt);
+  }
+  return out;
+}
+
+export function generateProgram(test, goal, days, opts = {}) {
   const g = GOALS[goal];
   const lvl = assessLevel(test);
   const w = startWeights(test, goal);
+  const minutes = opts.minutes || 45;
+  const injuries = opts.injuries || {};
   const sets = lvl === 0 ? 3 : lvl === 1 ? 3 : 4;
   const split = SPLITS[Math.min(5, Math.max(2, days.length))];
-  const workouts = split.map(([name, keys], i) => {
+  const workouts = split.map(([name, keys0], i) => {
+    const keys = adjustKeys(keys0, injuries).slice(0, MIN_EX[minutes] || 5);
     const exs = keys.map((key) => {
       const ex = EX[key];
       if (ex.load === "time") {
@@ -125,15 +152,15 @@ export function generateProgram(test, goal, days) {
         rest: g.rest,
       };
     });
-    if (g.finisher) {
-      const fin = lvl === 0 ? "jj" : i % 2 === 0 ? "climber" : "burpee";
-      exs.push({ key: fin, sets: 3, target: lvl === 0 ? 30 : 40, rest: 20 });
+    if (g.finisher && minutes >= 30) {
+      const fin = adjustKeys([lvl === 0 ? "jj" : i % 2 === 0 ? "climber" : "burpee"], injuries)[0];
+      if (fin) exs.push({ key: fin, sets: 3, target: lvl === 0 ? 30 : 40, rest: 20 });
     }
     return { id: "w" + i, name, exercises: exs };
   });
   return {
     createdAt: Date.now(),
-    goal, level: lvl, days: [...days].sort(), next: 0, workouts,
+    goal, level: lvl, days: [...days].sort(), next: 0, workouts, minutes, injuries,
   };
 }
 

@@ -4,6 +4,7 @@ import {
 } from "./fitness.js";
 import { PAL, applyTheme, currentTheme, greeting, sunText, DEFAULT_PLACE } from "./theme.js";
 import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, BEARD_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, GLASSES, HATS, OUTFITS, DEFAULT_AVATAR, PRESET_RIDVAN, normalizeAvatar, outfitFor } from "./avatar.js";
+import { STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BLOCKERS, BLOCKER_TIPS, MOTIVE_Q, INJURY_REGIONS, CHORE_PRESETS, PEAK_WINDOWS, buildProfile, suggestions, pairingTip } from "./persona.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -28,6 +29,8 @@ const CATS = {
   saglik: { label: "Sağlık", icon: "💧", color: "#34d399" },
   kisisel: { label: "Kişisel", icon: "🌱", color: "#a78bfa" },
   takim: { label: "Takım/İş", icon: "🛠️", color: "#fbbf24" },
+  proje: { label: "Proje", icon: "🎵", color: "#b48ead" },
+  ev: { label: "Ev & düzen", icon: "🧹", color: "#c9a24a" },
   diger: { label: "Diğer", icon: "⭐", color: "#f472b6" },
 };
 const DIFFS = { 1: { label: "Kolay", xp: 10 }, 2: { label: "Orta", xp: 20 }, 3: { label: "Zor", xp: 35 } };
@@ -83,6 +86,8 @@ const BADGES = [
   { id: "focus5", e: "🧠", n: "Odak Ustası", test: (s) => s.stats.focusSessions >= 5 },
   { id: "reward", e: "🎁", n: "Hak Ettin", test: (s) => s.stats.rewardsClaimed >= 1 },
   { id: "retest", e: "📈", n: "Gelişim Testi", test: (s) => s.fitness.tests.length >= 2 },
+  { id: "karakter", e: "🪪", n: "Karakter Kartı", test: (s) => !!s.me?.done },
+  { id: "kalkan", e: "🛡️", n: "Kalkanlı", test: (s) => Object.keys(s.shieldDays || {}).length >= 1 },
 ];
 
 /* ---------------- Durum ---------------- */
@@ -103,7 +108,8 @@ const fresh = () => ({
   levelLog: [],
   focus: null,
   fitness: { tests: [], program: null, sessions: [], active: null },
-  meta: { updatedAt: 0, syncedUser: null },
+  meta: { updatedAt: 0, syncedUser: null, lastRoll: null, shieldAt: null },
+  me: null, meDraft: null, statXp: null, shields: 1, shieldDays: {}, penaltyDays: {}, chores: [],
   prefs: { theme: "auto", lat: DEFAULT_PLACE.lat, lon: DEFAULT_PLACE.lon, place: DEFAULT_PLACE.place },
   avatar: { ...DEFAULT_AVATAR },
   notify: { enabled: false, morning: "08:30", evening: "21:00", morningOn: true, eveningOn: true, ig: { enabled: true, start: "12:00", end: "15:00", limit: 20 }, hookToken: "" },
@@ -117,6 +123,17 @@ function normalize(raw) {
   o.notify = Object.assign(fresh().notify, o.notify);
   o.prefs = Object.assign(fresh().prefs, o.prefs);
   o.avatar = normalizeAvatar(o.avatar);
+  o.chores ||= []; o.shieldDays ||= {}; o.penaltyDays ||= {};
+  if (!o.statXp) {
+    // geçmişten statları doldur
+    o.statXp = Object.fromEntries(Object.keys(STATS).map((k) => [k, 0]));
+    for (const comp of Object.values(o.completions || {})) for (const [id, xp] of Object.entries(comp)) {
+      const t = (o.tasks || []).find((x) => x.id === id);
+      o.statXp[CAT_STAT[t?.cat] || "duzen"] += xp || 0;
+    }
+    for (const se of o.fitness?.sessions || []) o.statXp.beden += se.xp || 0;
+    o.statXp.odak += Math.round((o.stats?.focusMin || 0) * 0.6);
+  }
   o.notify.ig = Object.assign(fresh().notify.ig, o.notify.ig);
   return o;
 }
@@ -178,7 +195,7 @@ function dayStat(k) {
   if (isTrainingDay(k)) { s++; if (sessionOn(k)) d++; }
   return { s, d };
 }
-const daySuccess = (k) => { const { s, d } = dayStat(k); return s === 0 ? null : d / s >= 0.6; };
+const daySuccess = (k) => { if (S.shieldDays?.[k]) return null; const { s, d } = dayStat(k); return s === 0 ? null : d / s >= 0.6; };
 function streakInfo() {
   if (_streak && _streak.day === dkey()) return _streak;
   const today = dkey();
@@ -193,6 +210,51 @@ function streakInfo() {
   return (_streak = { day: today, before: n, total: n + (todayOk ? 1 : 0), todayOk });
 }
 const multiplier = () => 1 + Math.min(streakInfo().before, 20) * 0.025;
+function missRate(t) {
+  let sc = 0, dn = 0;
+  for (let i = 1; i <= 14; i++) {
+    const k = addDays(dkey(), -i);
+    if (k < S.createdAt) break;
+    if (scheduledOn(t, k)) { sc++; if ((S.completions[k] || {})[t.id] !== undefined) dn++; }
+  }
+  return sc >= 4 ? 1 - dn / sc : 0;
+}
+function taskXp(t) {
+  let m = multiplier();
+  const tags = [];
+  const me = S.me;
+  if (me?.hatedCats?.includes(t.cat)) { m *= 1.3; tags.push("sevmediğin ×1.3"); }
+  else if (missRate(t) >= 0.5) { m *= 1.2; tags.push("zorlandığın ×1.2"); }
+  if (t.goal && me?.goals?.some((g) => g.id === t.goal)) { m *= 1.25; tags.push("hedef ×1.25"); }
+  if (me && t.diff >= 2) {
+    const [a, b] = PEAK_WINDOWS[me.peak] || [0, 0];
+    const h = new Date().getHours(), hh = h < 6 ? h + 24 : h;
+    if (hh >= a && hh < b) { m *= 1.1; tags.push("zirve ×1.1"); }
+  }
+  return { xp: Math.round(DIFFS[t.diff].xp * m), tags };
+}
+function addStat(k, xp) { S.statXp[k] = Math.max(0, (S.statXp[k] || 0) + xp); }
+function rollover() {
+  const today = dkey();
+  if (!S.onboarded || S.meta.lastRoll === today) return;
+  const prev = S.meta.lastRoll;
+  S.meta.lastRoll = today;
+  const y = addDays(today, -1);
+  if (prev && y >= S.createdAt && prev <= y) {
+    _streak = null;
+    if (daySuccess(y) === false) {
+      if (S.me?.penalty) {
+        const { s, d } = dayStat(y);
+        const lost = Math.min(30, (s - d) * 5);
+        if (lost && !S.penaltyDays[y]) { S.gold = Math.max(0, S.gold - lost); S.penaltyDays[y] = lost; setTimeout(() => toast(`Ceza modu: dün ${s - d} görev kaçtı, −${lost} altın`, "gold"), 900); }
+      } else if (S.shields > 0 && daySuccess(addDays(y, -1)) === true) {
+        S.shields--; S.shieldDays[y] = 1; _streak = null;
+        setTimeout(() => toast("🛡️ Seri kalkanı kullanıldı, serin korundu", "gold"), 900);
+      }
+    }
+  }
+  save();
+}
 
 /* ---------------- Ödül verme ---------------- */
 function grant(xp, gold, label) {
@@ -211,6 +273,10 @@ function afterChange() {
   _streak = null;
   const st = streakInfo();
   if (st.total > S.stats.bestStreak) S.stats.bestStreak = st.total;
+  if (!S.me?.penalty && st.total > 0 && st.total % 7 === 0 && S.meta.shieldAt !== dkey() && S.shields < 2) {
+    S.shields++; S.meta.shieldAt = dkey();
+    setTimeout(() => toast(`🛡️ ${st.total} günlük seri: seri kalkanı kazandın`, "gold"), 1100);
+  }
   const k = dkey(), ds = dayStat(k);
   if (ds.s >= 3 && ds.d === ds.s && !S.stats.perfectDates[k]) {
     S.stats.perfectDates[k] = 1;
@@ -242,14 +308,16 @@ function toggleTask(id) {
     delete S.goldGiven[k][id];
     S.xp = Math.max(0, S.xp - xp);
     S.gold = Math.max(0, S.gold - g);
+    addStat(CAT_STAT[t.cat] || "duzen", -xp);
     S.stats.tasksDone = Math.max(0, S.stats.tasksDone - 1);
     if (t.type === "once") t.doneAt = null;
     save();
     render();
     return;
   }
-  const xp = Math.round(DIFFS[t.diff].xp * multiplier());
+  const xp = taskXp(t).xp;
   const g = Math.ceil(xp / 2);
+  addStat(CAT_STAT[t.cat] || "duzen", xp);
   S.completions[k][id] = xp;
   S.goldGiven[k][id] = g;
   S.stats.tasksDone++;
@@ -406,6 +474,176 @@ function avatarEditor() {
   <div class="av-row"><span class="label">Ayakkabı</span>${sw("shoes", SHOES)}</div>` : ""}`;
 }
 
+/* ================= KARAKTER OLUŞTURMA TESTİ ================= */
+const ta = (k, ph = "", rows = 2) => `<textarea data-in="${k}" rows="${rows}" placeholder="${esc(ph)}">${esc(F[k] ?? "")}</textarea>`;
+const sel = (k, opts) => `<select data-in="${k}">${opts.map(([v, l]) => `<option value="${v}" ${String(F[k] ?? "") === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+const tog = (k, label, sub = "") => `<button class="starter ${F[k] ? "on" : ""}" data-a="tog" data-k="${k}" style="width:100%;text-align:left"><div class="grow"><b>${label}</b>${sub ? `<div class="tiny muted">${sub}</div>` : ""}</div><div class="check">${F[k] ? "✓" : ""}</div></button>`;
+const PQ_TITLES = ["Başlarken", "Kim olmak istiyorum?", "Sevdiklerim, sevmediklerim", "İsteyip yapamadıklarım", "Ritmim", "Beni ne harekete geçirir?", "Bedenim", "Özgürlük", "Sorumluluklarım", "Karakter kartın"];
+const statOpts = Object.entries(STATS).filter(([k]) => k !== "irade").map(([k, s]) => [k, s.label]);
+
+function personaPage() {
+  const p = UI.pq || 0, N = PQ_TITLES.length - 1;
+  const head = `<div class="row between"><div><div class="label">${p === 0 ? "Karakter Oluşturma" : p < N ? `Bölüm ${p} / ${N - 1}` : "Sonuç"}</div><h2 style="margin-top:4px">${PQ_TITLES[p]}</h2></div><button class="icon-btn" data-a="pq-exit" aria-label="Kaydet ve çık">✕</button></div>
+  ${p > 0 && p < N ? xpBlocks(Math.round((p / (N - 1)) * 100), N - 1, "thin") : ""}`;
+  const nav = (next = "Devam") => `<div class="row mt2">${p > 0 ? `<button class="btn ghost" data-a="pq-prev">‹ Geri</button>` : ""}<button class="btn grow" data-a="pq-next">${next}</button></div>
+    ${p > 0 && p < N ? `<button class="btn ghost block mt" data-a="pq-exit" style="box-shadow:none">Kaydet, sonra devam ederim</button>` : ""}<div style="height:16px"></div>`;
+  let body = "";
+  if (p === 0) body = `<div class="card mt"><p style="margin:0">Bu test seni tanımak için. Cevaplarına göre <b>sınıfın</b>, <b>zayıf noktan</b>, sana özel <b>XP kuralların</b>, görev ve ödül önerilerin çıkacak.</p>
+    <ul class="small muted" style="padding-left:18px;margin:10px 0 0;line-height:1.6"><li>8 kısa bölüm, toplam ~10 dakika</li><li>İstediğin yerde bırakabilirsin, kaldığın yerden devam eder</li><li>Doğru cevap yok; ne kadar dürüst olursan program o kadar sana uyar</li></ul></div>
+    <div class="av-stage mt">${avatarSVG(S.avatar, 6, { happy: true, outfit: outfitFor(S.avatar, dkey()) })}</div>${nav("Başlayalım")}`;
+  if (p === 1) body = `<label class="f"><span>1 yıl sonra hayatında ne değişmiş olsun?</span>${ta("dream", "Örn: Çiğdem EP çıkmış, ortalamam 3'ün üstünde, sigarayı bırakmışım…", 3)}</label>
+    <div class="label mt2">Önümüzdeki 3 ayın hedefleri (en fazla 3)</div>
+    ${[1, 2, 3].map((i) => `<div class="card mt" style="padding:10px">${inp("g" + i, "text", ["Örn: Çiğdem EP'yi bitirmek", "Örn: Finallerden BB üstü", "Örn: Haftada 15 km koşmak"][i - 1])}<div style="margin-top:8px">${sel("g" + i + "s", statOpts)}</div></div>`).join("")}
+    <label class="f"><span>5 yıl sonraki sen nasıl biri? (isteğe bağlı)</span>${ta("future", "Kısaca…", 2)}</label>${nav()}`;
+  if (p === 2) body = `<p class="small muted">Her biri için seç: <b>♥</b> severim · <b>–</b> fark etmez · <b>✕</b> sevmem. Sevdiklerin ödüllere, sevmediklerin daha çok XP'ye dönüşecek.</p>
+    ${ACTIVITIES.map(([id, label]) => `<div class="row" style="padding:7px 0;border-bottom:2px solid var(--line)"><span class="grow small" style="font-weight:600">${label}</span>
+      ${[["like", "♥"], ["meh", "–"], ["hate", "✕"]].map(([v, s]) => `<button data-a="seg" data-k="l_${id}" data-v="${v}" class="likebtn ${F["l_" + id] === v ? "on " + v : ""}" aria-label="${label} ${v}">${s}</button>`).join("")}</div>`).join("")}${nav()}`;
+  if (p === 3) body = `<p class="small muted">Yapmak isteyip bir türlü yapamadığın şeyler. Her biri için seni en çok ne durduruyor?</p>
+    ${[1, 2, 3, 4].map((i) => `<div class="card mt" style="padding:10px">${inp("wt" + i, "text", ["Örn: Ahşap boyama", "Örn: 2. el pazarı gezmek", "Örn: İngilizce çalışmak", "Örn: Erken kalkmak"][i - 1])}<div style="margin-top:8px">${sel("wb" + i, Object.entries(BLOCKERS))}</div></div>`).join("")}${nav()}`;
+  if (p === 4) body = `<div class="row"><label class="f grow"><span>Genelde kaçta kalkarsın?</span>${inp("wake", "time")}</label><label class="f grow"><span>Kaçta yatarsın?</span>${inp("bed", "time")}</label></div>
+    <label class="f"><span>Hedef uyku süren</span>${seg("sleep", [["6", "6 sa"], ["7", "7 sa"], ["8", "8 sa"], ["9", "9 sa"]], F.sleep)}</label>
+    <label class="f"><span>Enerjin en çok ne zaman yüksek?</span>${seg("peak", [["sabah", "Sabah"], ["oglen", "Öğleden s."], ["aksam", "Akşam"], ["gece", "Gece"]], F.peak)}</label>
+    <label class="f"><span>Haftalık programın (ders, takım, iş) ne kadar yoğun?</span>${seg("density", [["hafif", "Hafif"], ["orta", "Orta"], ["yogun", "Yoğun"]], F.density)}</label>${nav()}`;
+  if (p === 5) body = `${MOTIVE_Q.map((m) => `<div class="mt"><div class="small" style="font-weight:600;margin-bottom:6px">${m.q}</div>${seg(m.k, [["a", m.a[0]], ["b", m.b[0]]], F[m.k])}</div>`).join("")}
+    <div class="card mt2"><div class="small" style="font-weight:600;margin-bottom:6px">Kaçırdığın görevler sana bir şey kaybettirsin mi?</div>
+    ${seg("penalty", [["evet", "Evet, ceza beni ateşler"], ["hayir", "Hayır, beni bıraktırır"]], F.penalty)}
+    <p class="tiny muted" style="margin:8px 0 0">Evet: kaçırılan her görev ertesi gün 5 altın götürür (en fazla 30). Hayır: her 7 günlük seride bir <b>seri kalkanı</b> kazanırsın; kötü bir günde serini korur.</p></div>${nav()}`;
+  if (p === 6) body = `<div class="label">Ağrın ya da sakatlığın var mı?</div>
+    <div class="seg grid4 mt" style="margin-top:8px">${Object.entries(INJURY_REGIONS).map(([r, l]) => `<button data-a="tog" data-k="inj_${r}" class="${F["inj_" + r] ? "on" : ""}">${l}</button>`).join("")}</div>
+    ${Object.keys(INJURY_REGIONS).filter((r) => F["inj_" + r]).map((r) => `<div class="mt"><div class="small" style="font-weight:600;margin-bottom:6px">${INJURY_REGIONS[r]}: ne kadar?</div>${seg("injs_" + r, [["hafif", "Hafif"], ["orta", "Orta"], ["ciddi", "Ciddi"]], F["injs_" + r])}</div>`).join("")}
+    ${Object.keys(INJURY_REGIONS).some((r) => F["injs_" + r] === "ciddi") ? `<div class="note mt">Ciddi ağrıda o bölgeyi zorlayan hareketleri programdan çıkarırım, ama bir fizyoterapiste ya da doktora görünmeni öneririm.</div>` : ""}
+    <label class="f"><span>Bir antrenmana kaç dakika ayırmak istersin?</span>${seg("wmin", [["20", "20 dk"], ["30", "30 dk"], ["45", "45 dk"], ["60", "60 dk"]], F.wmin)}</label>
+    <label class="f"><span>Haftalık koşu hedefin (km, koşmuyorsan boş bırak)</span>${inp("runkm", "number", "Örn: 15")}</label>${nav()}`;
+  if (p === 7) body = `<p class="small muted">Bu bölüm <b>isteğe bağlı</b>. Uzaklaşmak istediğin alışkanlıkları seç; bir sonraki güncellemede gelecek <b>Özgürlük</b> modülü bu cevaplarla kurulacak. Kayma cezalandırılmaz, dürüst giriş XP kazandırır.</p>
+    ${tog("f_sigara", "Sigara")}
+    ${F.f_sigara ? `<div class="card" style="margin:6px 0 10px"><div class="row"><label class="f grow" style="margin-top:0"><span>Günde ortalama</span>${inp("f_sigara_n", "number", "adet")}</label><label class="f grow" style="margin-top:0"><span>Paket fiyatı (₺)</span>${inp("f_sigara_pack", "number", "₺")}</label></div>
+      <label class="f"><span>Nasıl bırakmak istersin?</span>${seg("f_sigara_mode", [["kademeli", "Kademeli azaltarak"], ["tarih", "Belirli bir tarihte"]], F.f_sigara_mode)}</label>
+      ${F.f_sigara_mode === "tarih" ? `<label class="f"><span>Bırakma tarihi</span>${inp("f_sigara_date", "date")}</label>` : ""}</div>` : ""}
+    ${tog("f_alkol", "Alkol")}
+    ${F.f_alkol ? `<div class="card" style="margin:6px 0 10px"><div class="row"><label class="f grow" style="margin-top:0"><span>Haftada kaç gün içiyorsun?</span>${inp("f_alkol_n", "number", "gün")}</label><label class="f grow" style="margin-top:0"><span>Hedef: en fazla</span>${inp("f_alkol_goal", "number", "gün / hafta")}</label></div></div>` : ""}
+    ${tog("f_sosyal", "Sosyal medya")}
+    ${F.f_sosyal ? `<div class="card" style="margin:6px 0 10px"><label class="f" style="margin-top:0"><span>Günlük hedef süre</span>${seg("f_sosyal_min", [["30", "30 dk"], ["60", "1 sa"], ["90", "1,5 sa"], ["120", "2 sa"]], F.f_sosyal_min)}</label></div>` : ""}
+    ${tog("f_kalkan", "Pornografi", "Uygulamada sadece senin verdiğin takma adla görünür")}
+    ${F.f_kalkan ? `<div class="card" style="margin:6px 0 10px"><label class="f" style="margin-top:0"><span>Takma ad</span>${inp("f_kalkan_alias", "text", "Kalkan")}</label></div>` : ""}
+    <div class="note mt">Uzun süredir her gün yoğun alkol kullanan biri için birden bırakmak tehlikeli olabilir; o durumda azaltma ve doktor desteği gerekir. Ücretsiz destek: <b>ALO 171</b> (sigara bırakma), <b>Yeşilay 115</b> (alkol ve diğer bağımlılıklar).</div>${nav()}`;
+  if (p === 8) body = `<p class="small muted">Düzenli yaptığın işleri seç ve ne sıklıkla yaptığını yaz. Her biri bir <b>ihtiyaç barı</b> olur: zamanla boşalır, yaklaşınca ve gecikince uyarır. Sonra kendi alışkanlığına göre sıklığı öğrenir.</p>
+    ${CHORE_PRESETS.map(([id, name, ic, def]) => `<div class="row" style="padding:7px 0;border-bottom:2px solid var(--line)"><button data-a="tog" data-k="c_${id}" class="check" style="${F["c_" + id] ? "background:var(--acc);border-color:var(--acc);color:var(--acc-ink)" : ""}" aria-label="${name}">${F["c_" + id] ? "✓" : ""}</button>
+      <span style="font-size:20px">${ic}</span><span class="grow small" style="font-weight:600">${name}</span>
+      ${F["c_" + id] ? `<span class="tiny muted">her</span><input type="number" inputmode="numeric" data-in="ce_${id}" value="${esc(F["ce_" + id] ?? def)}" style="width:62px;padding:8px;text-align:center"><span class="tiny muted">günde</span>` : ""}</div>`).join("")}${nav("Karakterimi oluştur")}`;
+  if (p === 9) {
+    const pr = buildProfile(F);
+    const sug = suggestions(pr, S.tasks.filter((t) => !t.deletedAt).map((t) => t.title));
+    const cls = CLASSES[pr.cls];
+    const tip = pairingTip(pr);
+    body = `<div class="card mt accent" style="text-align:center"><div class="av-stage" style="border:0;height:150px">${avatarSVG(S.avatar, 6, { happy: true, outfit: outfitFor(S.avatar, dkey()) })}</div>
+      <div class="label mt">Sınıfın</div><div class="px-font" style="font-size:30px;font-weight:700;color:var(--acc)">${cls.name}</div><p class="small" style="margin:6px 0 0">${cls.desc}</p></div>
+      <div class="card mt"><div class="label">Kuralların</div>
+        <ul class="small" style="padding-left:18px;margin:8px 0 0;line-height:1.55">
+        <li>${pr.penalty ? "<b>Ceza modu açık:</b> kaçırılan görev ertesi gün altın götürür." : "<b>Seri kalkanı:</b> her 7 günlük seride bir kalkan; kötü günde serini korur."}</li>
+        ${pr.hatedCats.length ? `<li>Sevmediğin işler <b>×1.3 XP</b> verir.</li>` : ""}
+        ${pr.goals.length ? `<li>Hedefine bağlı görevler <b>×1.25 XP</b> verir.</li>` : ""}
+        <li>Zor ve orta görevleri <b>${{ sabah: "sabah", oglen: "öğleden sonra", aksam: "akşam", gece: "gece" }[pr.peak]}</b> yaparsan <b>×1.1</b>.</li>
+        <li>14 günde yarısından azını yaptığın görevler kendiliğinden <b>×1.2</b> değerlenir.</li></ul></div>
+      ${pr.weakness ? `<div class="card mt"><div class="label">Zayıf noktan</div><b class="px-font" style="font-size:17px">${BLOCKERS[pr.weakness]}</b><p class="small muted" style="margin:6px 0 0">${BLOCKER_TIPS[pr.weakness]}</p></div>` : ""}
+      ${tip ? `<div class="card mt"><div class="label">Eşleştirme</div><p class="small" style="margin:6px 0 0">${esc(tip)}</p></div>` : ""}
+      ${sug.length ? `<div class="section-title"><h2>Sana özel öneriler</h2><span class="tiny muted">seçtiklerin eklenir</span></div>
+      ${sug.map((s) => { const on = F["s_" + s.id] !== false; return `<button class="starter ${on ? "on" : ""}" data-a="sug" data-k="${s.id}" style="width:100%;text-align:left"><span class="pill">${{ task: "Görev", reward: "Ödül", chore: "Bar" }[s.kind]}</span><div class="grow"><b>${esc(s.label)}</b><div class="tiny muted">${esc(s.sub)}</div></div><div class="check">${on ? "✓" : ""}</div></button>`; }).join("")}` : ""}
+      <button class="btn block mt2" data-a="pq-apply">Karakterimi kaydet</button>
+      <button class="btn ghost block mt" data-a="pq-prev">‹ Cevaplarımı değiştir</button><div style="height:16px"></div>`;
+  }
+  return head + body;
+}
+
+function personaDefaults() {
+  return { sleep: "8", peak: "aksam", density: "orta", wmin: "45", wake: "08:00", bed: "00:00", f_sigara_mode: "kademeli", f_sosyal_min: "60",
+    g1s: "zanaat", g2s: "zihin", g3s: "beden", wb1: "baslama", wb2: "vakit", wb3: "motivasyon", wb4: "enerji" };
+}
+function characterCard() {
+  const p = S.me;
+  if (!p?.done) return "";
+  const cls = CLASSES[p.cls];
+  const LIKE = Object.fromEntries(ACTIVITIES.map((a) => [a[0], a[1]]));
+  const fr = p.freedom || {};
+  const frList = [fr.sigara && "Sigara", fr.alkol && "Alkol", fr.sosyal && "Sosyal medya", fr.kalkan && fr.kalkan.alias].filter(Boolean);
+  return `<div class="row between"><h2>Karakter kartın</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <div class="card mt accent" style="text-align:center"><div class="label">Sınıf</div><div class="px-font" style="font-size:28px;font-weight:700;color:var(--acc)">${cls.name}</div><p class="small" style="margin:6px 0 0">${cls.desc}</p></div>
+  ${p.dream ? `<div class="card mt"><div class="label">1 yıl sonra</div><p style="margin:6px 0 0">${esc(p.dream)}</p></div>` : ""}
+  ${p.goals.length ? `<div class="card mt"><div class="label">3 aylık hedefler</div><ul class="list-plain mt" style="margin-top:4px">${p.goals.map((g) => `<li class="row between small"><b>${esc(g.title)}</b><span class="pill">${STATS[g.stat]?.label}</span></li>`).join("")}</ul></div>` : ""}
+  <div class="card mt"><div class="label">Sevdiklerin</div><div class="chips" style="margin-top:8px">${p.likes.map((l) => `<span class="chip">${LIKE[l]}</span>`).join("") || "<span class='tiny muted'>—</span>"}</div>
+    <div class="label mt">Sevmediklerin</div><div class="chips" style="margin-top:8px">${p.hates.map((l) => `<span class="chip">${LIKE[l]}</span>`).join("") || "<span class='tiny muted'>—</span>"}</div></div>
+  ${p.weakness ? `<div class="card mt"><div class="label">Zayıf noktan</div><b>${BLOCKERS[p.weakness]}</b><p class="small muted" style="margin:6px 0 0">${BLOCKER_TIPS[p.weakness]}</p></div>` : ""}
+  <div class="card mt"><div class="label">Ritim</div><p class="small" style="margin:6px 0 0">Kalkış ${p.wake} · yatış ${p.bed} · hedef ${p.sleepGoal} saat uyku · enerji zirvesi: ${{ sabah: "sabah", oglen: "öğleden sonra", aksam: "akşam", gece: "gece" }[p.peak]}</p>
+    <div class="label mt">Mod</div><p class="small" style="margin:6px 0 0">${p.penalty ? "Ceza modu" : `Seri kalkanı · şu an ${S.shields} kalkan`}</p>
+    ${Object.keys(p.injuries || {}).length ? `<div class="label mt">Dikkat edilen bölgeler</div><p class="small" style="margin:6px 0 0">${Object.entries(p.injuries).map(([r, s]) => `${INJURY_REGIONS[r]} (${s})`).join(", ")}</p>` : ""}
+    ${frList.length ? `<div class="label mt">Özgürlük</div><p class="small" style="margin:6px 0 0">${frList.map(esc).join(", ")}</p>` : ""}</div>
+  <button class="btn ghost block mt2" data-a="persona-open">Testi yeniden yap</button><div style="height:16px"></div>`;
+}
+
+function applyPersona() {
+  const pr = buildProfile(F);
+  const sug = suggestions(pr, S.tasks.filter((t) => !t.deletedAt).map((t) => t.title));
+  const answers = { ...F };
+  let added = 0;
+  for (const s of sug) {
+    if (answers["s_" + s.id] === false) continue;
+    if (s.kind === "task") { S.tasks.push({ id: uid(), createdAt: dkey(), days: [], date: null, time: "", ...s.data }); added++; }
+    if (s.kind === "reward" && !S.rewards.some((r) => r.title === s.data.title)) { S.rewards.push({ id: uid(), claims: [], ...s.data }); added++; }
+    if (s.kind === "chore" && !S.chores.some((c) => c.id === s.data.id)) { S.chores.push({ ...s.data, last: null, hist: [] }); added++; }
+  }
+  const first = !S.me?.done;
+  S.me = { ...pr, answers, date: dkey() };
+  S.meDraft = null;
+  const p = S.fitness.program, lastT = S.fitness.tests[S.fitness.tests.length - 1];
+  if (p && lastT) {
+    const np = generateProgram(lastT, p.goal, p.days, { minutes: pr.workoutMin, injuries: pr.injuries });
+    np.next = p.next;
+    S.fitness.program = np;
+  }
+  if (first) { for (const k of Object.keys(STATS)) addStat(k, 10); grant(100, 50, "Karakter kartı"); } else save();
+  closeSheet();
+  UI.pq = 0;
+  render();
+  confetti();
+  toast(`Karakterin kaydedildi${added ? ` · ${added} öneri eklendi` : ""}`);
+}
+
+/* ---------- İhtiyaç barları ---------- */
+const daysBetween = (a, b) => Math.round((parseKey(b) - parseKey(a)) / 864e5);
+function choreState(c) {
+  const days = c.last ? daysBetween(c.last, dkey()) : c.every;
+  const pct = Math.max(0, Math.min(100, Math.round((1 - days / c.every) * 100)));
+  const left = c.every - days;
+  const status = days > c.every ? "late" : left <= 1 ? "soon" : "ok";
+  const text = !c.last ? "Henüz işaretlenmedi" : days === 0 ? "Bugün yapıldı" : status === "late" ? `${days - c.every} gün gecikti` : left === 0 ? "Bugün sırası" : left === 1 ? "Yarın sırası" : `${left} gün var`;
+  return { days, pct, left, status, text };
+}
+function choreSuggest(c) {
+  const h = c.hist || [];
+  if (h.length < 4) return null;
+  const iv = h.slice(1).map((d, i) => daysBetween(h[i], d)).filter((x) => x > 0).sort((a, b) => a - b);
+  if (iv.length < 3) return null;
+  const med = iv[Math.floor(iv.length / 2)];
+  return Math.abs(med - c.every) >= 1 ? med : null;
+}
+function choreRow(c, compact = false) {
+  const st = choreState(c);
+  const sugg = !compact && choreSuggest(c);
+  return `<div class="card" style="padding:10px 12px;margin-top:8px">
+    <div class="row"><span style="font-size:20px">${c.icon || "🔁"}</span><div class="grow"><div class="row between"><b class="small">${esc(c.name)}</b><span class="tiny ${st.status === "late" ? "red" : st.status === "soon" ? "gold" : "muted"}" style="font-weight:600">${st.text}</span></div>
+    <div style="margin-top:6px">${xpBlocks(st.pct, 10, "thin " + (st.status === "late" ? "warn" : st.status === "soon" ? "" : "ok"))}</div></div>
+    <button class="btn sm ${st.days === 0 && c.last ? "ghost" : ""}" data-a="chore-done" data-id="${c.id}">${st.days === 0 && c.last ? "✓" : "Yaptım"}</button>
+    ${compact ? "" : `<button class="icon-btn" data-a="chore-edit" data-id="${c.id}" aria-label="${esc(c.name)} düzenle" style="width:36px;height:36px">✎</button>`}</div>
+    ${sugg ? `<div class="note mt" style="margin-top:8px">Genelde <b>${sugg} günde bir</b> yapıyorsun. <button class="btn sm ghost" data-a="chore-adapt" data-id="${c.id}" data-v="${sugg}" style="margin-left:6px">Sıklığı ${sugg} gün yap</button></div>` : ""}</div>`;
+}
+function choreForm() {
+  return `<h2>${F.id ? "Sorumluluğu düzenle" : "Yeni sorumluluk"}</h2>
+  <label class="f"><span>Ad</span>${inp("name", "text", "Örn: Çamaşır")}</label>
+  <label class="f"><span>İkon</span>${iconGrid("icon", ["🧺", "🍽️", "🧹", "🛒", "🗑️", "🛏️", "🪴", "🧾", "🏍️", "📞", "💊", "✂️", "🚿", "🐾", "📦", "🔧", "👥", "📡"], F.icon)}</label>
+  <label class="f"><span>Kaç günde bir?</span>${inp("every", "number", "3")}</label>
+  <button class="btn block mt2" data-a="chore-save">Kaydet</button>
+  ${F.id ? `<button class="btn danger block mt" data-a="chore-del">Sil</button>` : ""}`;
+}
+
 /* ---------- Karşılama ---------- */
 function renderOnboarding() {
   const st = UI.onbStep;
@@ -492,15 +730,19 @@ function renderToday() {
     <div class="room-info">
       <div class="row between"><span class="title-badge">${titleOf(li.level)}</span><span class="tiny muted">${li.into} / ${li.need} XP</span></div>
       ${xpBlocks(li.pct)}
-      <div class="chips"><span class="chip">Seri <b>${st.total}</b></span><span class="chip">Altın <b>${S.gold}</b></span>${mult ? `<span class="chip">Bonus <b>×${(1 + mult / 100).toFixed(2)}</b></span>` : ""}</div>
+      <div class="chips"><span class="chip">Seri <b>${st.total}</b></span>${S.me?.penalty ? "" : `<span class="chip">Kalkan <b>${S.shields}</b></span>`}<span class="chip">Altın <b>${S.gold}</b></span>${mult ? `<span class="chip">Bonus <b>×${(1 + mult / 100).toFixed(2)}</b></span>` : ""}</div>
     <div class="quote">“${esc(quote)}”</div>
   </div>
+  ${!S.me?.done ? `<div class="card mt accent"><div class="label" style="color:var(--acc)">Karakter Oluşturma</div><b class="px-font" style="font-size:17px">Seni tanıyalım</b>
+    <p class="small muted" style="margin:6px 0 10px">~10 dakikalık test: sınıfın, zayıf noktan, sana özel XP kuralları ve öneriler.${S.meDraft ? " Kaldığın yerden devam edebilirsin." : ""}</p>
+    <button class="btn sm" data-a="persona-open">${S.meDraft ? "Devam et" : "Teste başla"}</button></div>` : ""}
   ${nudge}
   ${focusCard}
   ${workoutCard}
   <div class="section-title"><h2>Bugün</h2><span class="small muted"><b class="${doneCount === ds.s && ds.s ? "green" : ""}">${doneCount}</b>/${ds.s}</span></div>
   ${ds.s ? `<div class="daybar" style="margin:-4px 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}
   ${sorted.length ? sorted.map((t) => questHtml(t, comp[t.id])).join("") : `<div class="card empty"><div class="e">🗡️</div>Bugün için görev yok.<br><button class="btn sm mt" data-a="add-task">+ Görev ekle</button></div>`}
+  ${(() => { const due = S.chores.filter((c) => choreState(c).status !== "ok"); return due.length ? `<div class="section-title"><h2>Sorumluluklar</h2><span class="small muted">${due.length}</span></div>${due.map((c) => choreRow(c, true)).join("")}` : ""; })()}
   <div class="row mt">
     <button class="btn ghost grow" data-a="focus-open">Odak modu</button>
     <button class="btn ghost grow" data-a="add-task">＋ Görev</button>
@@ -508,12 +750,13 @@ function renderToday() {
 }
 function questHtml(t, xpGiven) {
   const done = xpGiven !== undefined;
-  const xp = done ? xpGiven : Math.round(DIFFS[t.diff].xp * multiplier());
+  const tx = taskXp(t);
+  const xp = done ? xpGiven : tx.xp;
   return `<div class="quest ${done ? "done" : ""}" data-a="toggle" data-id="${t.id}">
     <div class="bar" style="background:${CATS[t.cat]?.color}"></div>
     <div class="ic">${t.icon || CATS[t.cat]?.icon}</div>
     <div class="grow"><div class="t">${esc(t.title)}</div>
-      <div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${t.overdue ? `<span class="red">Gecikti</span>` : ""}<span class="xp-tag">+${xp} XP</span></div></div>
+      <div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${t.overdue ? `<span class="red">Gecikti</span>` : ""}<span class="xp-tag">+${xp} XP</span>${!done && tx.tags.length ? `<span class="tiny" style="color:var(--info)">${tx.tags[0].split(" ")[0]}</span>` : ""}</div></div>
     <div class="check">${done ? "✓" : ""}</div></div>`;
 }
 const focusXp = (min) => Math.round(min * 0.6);
@@ -536,7 +779,9 @@ function renderTasks() {
     <p class="muted small" style="margin-top:-6px">Görevlerini buradan düzenle. Bugün ekranında tamamla.</p>
     ${active.length ? group("daily", "Her gün") + group("weekly", "Belirli günler") + group("once", "Tek seferlik") : `<div class="card empty mt"><div class="e">🗡️</div>Henüz görev yok.</div>`}
     ${doneOnce ? `<p class="small muted center mt2">${doneOnce} tek seferlik görev tamamlandı ✓</p>` : ""}
-    <button class="fab" data-a="add-task">＋</button>`;
+    <div class="section-title"><h2>Sorumluluklar</h2><button class="btn sm ghost" data-a="chore-new">＋ Ekle</button></div>
+    ${S.chores.length ? S.chores.map((c) => choreRow(c)).join("") : `<div class="card small muted">Çamaşır, temizlik, fatura gibi tekrar eden işler burada ihtiyaç barı olarak durur.</div>`}
+    `;
 }
 const schedText = (t) => t.type === "daily" ? "Her gün" : t.type === "weekly" ? (t.days || []).sort().map((d) => DAYS[d]).join(", ") : fmtDate(t.date).split(" ").slice(0, 2).join(" ");
 
@@ -545,7 +790,8 @@ function taskForm() {
   return `<h2>${isEdit ? "Görevi düzenle" : "Yeni görev"}</h2>
   <label class="f"><span>Görev</span>${inp("title", "text", "Örn: 30 dk İngilizce")}</label>
   <label class="f"><span>İkon</span>${iconGrid("icon", ICONS, F.icon)}</label>
-  <label class="f"><span>Kategori</span>${seg("cat", Object.entries(CATS).map(([k, c]) => [k, c.icon + " " + c.label]).slice(0, 3), F.cat)}<div style="height:6px"></div>${seg("cat", Object.entries(CATS).map(([k, c]) => [k, c.icon + " " + c.label]).slice(3), F.cat)}</label>
+  <label class="f"><span>Kategori</span><div class="seg grid4">${Object.entries(CATS).map(([k, c]) => `<button data-a="seg" data-k="cat" data-v="${k}" class="${F.cat === k ? "on" : ""}">${c.icon} ${c.label}</button>`).join("")}</div></label>
+  ${S.me?.goals?.length ? `<label class="f"><span>Bir hedefine hizmet ediyor mu? (×1.25 XP)</span>${seg("goal", [["", "Hayır"], ...S.me.goals.map((g) => [g.id, g.title.length > 18 ? g.title.slice(0, 17) + "…" : g.title])], F.goal || "")}</label>` : ""}
   <label class="f"><span>Zorluk</span>${seg("diff", Object.entries(DIFFS).map(([k, d]) => [k, `${d.label} · ${d.xp}`]), F.diff)}</label>
   <label class="f"><span>Tekrar</span>${seg("type", [["daily", "Her gün"], ["weekly", "Belirli günler"], ["once", "Tek sefer"]], F.type)}</label>
   ${F.type === "weekly" ? `<label class="f"><span>Günler</span>${daysSeg("days", F.days)}</label>` : ""}
@@ -698,7 +944,12 @@ function renderMe() {
     ${xpBlocks(li.pct)}
     <div class="tiny muted">Sıradaki unvan: <b style="color:var(--ink)">${titleOf(Math.floor((li.level - 1) / 5) * 5 + 6)}</b> (Lv ${Math.floor((li.level - 1) / 5) * 5 + 6})${li.level < 5 ? " · Lv 3'te filiz, Lv 5'te bitkin gelir" : ""}</div>
     <div class="tiny muted">Bugünün kıyafeti: <b style="color:var(--ink)">${OUTFITS[outfitFor(S.avatar, dkey())].label}</b></div></div></div>
+  ${S.me?.done ? `<button class="card row mt" data-a="card-open" style="width:100%;text-align:left;color:var(--ink)"><div class="grow"><div class="label">Sınıf</div><b class="px-font" style="font-size:18px;color:var(--acc)">${CLASSES[S.me.cls].name}</b>${S.me.weakness ? `<div class="tiny muted">Zayıf nokta: ${BLOCKERS[S.me.weakness]}</div>` : ""}</div><span class="muted px-font">Karakter kartı ›</span></button>`
+    : `<button class="card row mt accent" data-a="persona-open" style="width:100%;text-align:left;color:var(--ink)"><div class="grow"><b class="px-font" style="font-size:16px">Karakter Oluşturma testi</b><div class="tiny muted">Sınıfını ve sana özel kuralları öğren</div></div><span class="muted px-font">›</span></button>`}
   <button class="card row mt" data-a="go-rewards" style="width:100%;text-align:left;color:var(--ink)"><span style="color:var(--acc)">${icon("gift", "currentColor", 3)}</span><div class="grow"><b class="px-font" style="font-size:16px">Ödüller</b><div class="tiny muted">${S.gold} altın · ${openRewards} ödül alınabilir</div></div><span class="muted px-font">›</span></button>
+  <div class="section-title"><h2>Statlar</h2></div>
+  <div class="card">${Object.entries(STATS).map(([k, st2]) => { const L = statLevel(S.statXp[k]); return `<div class="row" style="padding:5px 0"><span class="px-font" style="width:64px;font-size:13px">${st2.label}</span><span class="px-font" style="width:34px;font-size:13px;color:${st2.color}">${L.level}</span><div class="grow"><div class="xpblocks thin">${Array.from({ length: 10 }, (_, i) => `<i style="${i < Math.round(L.pct / 10) ? "background:" + st2.color : ""}"></i>`).join("")}</div></div></div>`; }).join("")}
+    <p class="tiny muted" style="margin:8px 0 0">${Object.values(STATS).map((x) => `${x.label}: ${x.desc}`).join(" · ")}</p></div>
   <div class="section-title"><h2>İstatistik</h2></div>
   <div class="stat-grid">
     <div class="stat"><b>${st.total}</b><span>Mevcut seri</span></div>
@@ -724,7 +975,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.0</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.1</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -796,6 +1047,7 @@ function settingsForm() {
   <div class="mt" style="margin-top:8px"><button class="btn sm ghost" data-a="geo">Konumumu kullan</button></div></div>
   <button class="btn block mt" data-a="save-settings">Kaydet</button>
   <div class="note mt2">Uygulamayı iPhone'da tam ekran kullanmak için: Safari'de paylaş ⬆️ → <b>Ana Ekrana Ekle</b>.</div>
+  <button class="btn ghost block mt2" data-a="persona-open">Karakter testini ${S.me?.done ? "yeniden yap" : "başlat"}</button>
   <button class="btn danger block mt2" data-a="reset">Tüm verileri sıfırla</button>`;
 }
 
@@ -844,7 +1096,7 @@ const A = {
   "save-task": () => {
     if (!String(F.title || "").trim()) return toast("Görev adı yaz");
     if (F.type === "weekly" && !F.days.length) return toast("En az bir gün seç");
-    const data = { title: F.title.trim(), icon: F.icon, cat: F.cat, diff: +F.diff, type: F.type, days: F.type === "weekly" ? F.days : [], date: F.type === "once" ? F.date || dkey() : null, time: F.time || "" };
+    const data = { title: F.title.trim(), icon: F.icon, cat: F.cat, diff: +F.diff, type: F.type, days: F.type === "weekly" ? F.days : [], date: F.type === "once" ? F.date || dkey() : null, time: F.time || "", goal: F.goal || null };
     if (F.id) Object.assign(S.tasks.find((x) => x.id === F.id), data);
     else S.tasks.push({ id: uid(), createdAt: dkey(), ...data });
     save(); closeSheet(); render(); toast(F.id ? "Kaydedildi" : "Görev eklendi 🗡️");
@@ -879,6 +1131,7 @@ const A = {
     S.focus = null;
     S.stats.focusSessions++;
     S.stats.focusMin += m;
+    addStat("odak", focusXp(m));
     grant(focusXp(m), Math.ceil(focusXp(m) / 2), "Odak");
     confetti();
     render();
@@ -930,7 +1183,7 @@ const A = {
     if (F.days.length < 2 || F.days.length > 5) return toast("2 ile 5 arasında gün seç");
     if (swTimer) { clearInterval(swTimer.id); swTimer = null; }
     S.fitness.tests.push(t);
-    S.fitness.program = generateProgram(t, F.goal, F.days);
+    S.fitness.program = generateProgram(t, F.goal, F.days, { minutes: S.me?.workoutMin || 45, injuries: S.me?.injuries || {} });
     const isFirst = S.fitness.tests.length === 1;
     grant(isFirst ? 50 : 40, 20, "Test");
     const p = S.fitness.program;
@@ -981,6 +1234,7 @@ const A = {
     S.fitness.active = null;
     p.next++;
     S.stats.workouts++;
+    addStat("beden", xp);
     UI.restEnd = 0; $("#rest")?.remove();
     grant(xp, Math.ceil(xp / 2), "Antrenman");
     confetti();
@@ -1080,6 +1334,38 @@ const A = {
       save(); applyTheme(S.prefs); rerenderSheet(); render(); toast("Konum kaydedildi");
     }, () => { el.disabled = false; toast("Konum alınamadı, İzmir kullanılıyor"); }, { timeout: 10000, maximumAge: 864e5 });
   },
+  "persona-open": () => {
+    F = S.meDraft ? { ...S.meDraft } : S.me?.answers ? { ...S.me.answers } : personaDefaults();
+    UI.pq = S.meDraft?._p || 0;
+    openSheet(personaPage, true);
+  },
+  "pq-next": () => { UI.pq = Math.min(9, (UI.pq || 0) + 1); S.meDraft = { ...F, _p: UI.pq }; save(); rerenderSheet(); $("#sheet").scrollTop = 0; },
+  "pq-prev": () => { UI.pq = Math.max(0, (UI.pq || 0) - 1); rerenderSheet(); $("#sheet").scrollTop = 0; },
+  "pq-exit": () => { if ((UI.pq || 0) > 0 && UI.pq < 9) { S.meDraft = { ...F, _p: UI.pq }; save(); toast("Kaydedildi, istediğin zaman devam edebilirsin"); } closeSheet(); render(); },
+  "pq-apply": () => applyPersona(),
+  tog: (el) => { F[el.dataset.k] = !F[el.dataset.k]; rerenderSheet(); },
+  sug: (el) => { const k = "s_" + el.dataset.k; F[k] = F[k] === false; rerenderSheet(); },
+  "card-open": () => openSheet(characterCard, true),
+  "chore-done": (el) => {
+    const c = S.chores.find((x) => x.id === el.dataset.id);
+    const k = dkey();
+    if (c.last === k) return toast("Bugün zaten işaretli");
+    c.last = k; c.hist = [...(c.hist || []), k].slice(-7);
+    addStat("duzen", 10);
+    grant(10, 5, c.name);
+    render();
+  },
+  "chore-new": () => { F = { name: "", icon: "🧺", every: "3" }; openSheet(choreForm); },
+  "chore-edit": (el) => { const c = S.chores.find((x) => x.id === el.dataset.id); F = { ...c, every: String(c.every) }; openSheet(choreForm); },
+  "chore-save": () => {
+    if (!String(F.name || "").trim()) return toast("Bir ad yaz");
+    const data = { name: F.name.trim(), icon: F.icon || "🔁", every: Math.max(1, +F.every || 3) };
+    if (F.id) Object.assign(S.chores.find((x) => x.id === F.id), data);
+    else S.chores.push({ id: uid(), last: null, hist: [], ...data });
+    save(); closeSheet(); render();
+  },
+  "chore-del": () => { if (confirm("Silinsin mi?")) { S.chores = S.chores.filter((x) => x.id !== F.id); save(); closeSheet(); render(); } },
+  "chore-adapt": (el) => { const c = S.chores.find((x) => x.id === el.dataset.id); c.every = +el.dataset.v; save(); render(); toast(`${c.name}: artık ${c.every} günde bir`); },
   "go-rewards": () => { UI.tab = "rewards"; render(); scrollTo(0, 0); },
   "go-me": () => { UI.tab = "me"; render(); scrollTo(0, 0); },
   quick: () => {
@@ -1212,13 +1498,14 @@ setInterval(() => {
     if (t) t.textContent = mmss(left);
     if (left <= 0) { UI.restEnd = 0; $("#rest")?.remove(); navigator.vibrate?.([150, 80, 150]); toast("💥 Dinlenme bitti, sıradaki set!"); }
   }
-  if (dkey() !== UI.lastDay) { UI.lastDay = dkey(); render(); }
+  if (dkey() !== UI.lastDay) { UI.lastDay = dkey(); rollover(); render(); }
   if (applyTheme(S.prefs) && !sheetFn) render();
 }, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !sheetFn) render(); });
 
 /* ---------------- Başlat ---------------- */
 applyTheme(S.prefs);
+rollover();
 $("#tabbar").innerHTML = [
   ["today", "home", "Bugün"], ["tasks", "cal", "Plan"], null, ["fit", "dumb", "Gelişim"], ["me", "user", "Ben"],
 ].map((t) => t ? `<button data-tab="${t[0]}">${icon(t[1], "currentColor", 3)}<span>${t[2]}</span></button>`
