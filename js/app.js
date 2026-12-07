@@ -4,7 +4,7 @@ import {
 } from "./fitness.js";
 import { PAL, applyTheme, currentTheme, greeting, sunText, DEFAULT_PLACE } from "./theme.js";
 import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, BEARD_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, GLASSES, HATS, OUTFITS, DEFAULT_AVATAR, PRESET_RIDVAN, normalizeAvatar, outfitFor } from "./avatar.js";
-import { allActivities, STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BLOCKERS, BLOCKER_TIPS, MOTIVE_Q, INJURY_REGIONS, CHORE_PRESETS, PEAK_WINDOWS, buildProfile, suggestions, pairingTip } from "./persona.js";
+import { cap, allActivities, STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BLOCKERS, BLOCKER_TIPS, MOTIVE_Q, INJURY_REGIONS, CHORE_PRESETS, PEAK_WINDOWS, buildProfile, suggestions, pairingTip } from "./persona.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -124,6 +124,14 @@ function normalize(raw) {
   o.prefs = Object.assign(fresh().prefs, o.prefs);
   o.avatar = normalizeAvatar(o.avatar);
   o.chores ||= []; o.shieldDays ||= {}; o.penaltyDays ||= {};
+  (o.tasks || []).forEach((t) => (t.title = cap(t.title)));
+  (o.rewards || []).forEach((r) => (r.title = cap(r.title)));
+  o.chores.forEach((c) => (c.name = cap(c.name)));
+  if (o.me) {
+    (o.me.goals || []).forEach((g) => (g.title = cap(g.title)));
+    (o.me.wants || []).forEach((w) => (w.title = cap(w.title)));
+    o.me.dream = cap(o.me.dream);
+  }
   if (!o.statXp) {
     // geçmişten statları doldur
     o.statXp = Object.fromEntries(Object.keys(STATS).map((k) => [k, 0]));
@@ -744,7 +752,8 @@ function renderToday() {
       <div class="row between"><span class="title-badge">${titleOf(li.level)}</span><span class="tiny muted">${li.into} / ${li.need} XP</span></div>
       ${xpBlocks(li.pct)}
       <div class="chips"><span class="chip">Seri <b>${st.total}</b></span>${S.me?.penalty ? "" : `<span class="chip">Kalkan <b>${S.shields}</b></span>`}<span class="chip">Altın <b>${S.gold}</b></span>${mult ? `<span class="chip">Bonus <b>×${(1 + mult / 100).toFixed(2)}</b></span>` : ""}</div>
-    <div class="quote">“${esc(quote)}”</div>
+    <div class="quote" style="margin-top:4px">“${esc(quote)}”</div>
+    </div>
   </div>
   ${!S.me?.done ? `<div class="card mt accent"><div class="label" style="color:var(--acc)">Karakter Oluşturma</div><b class="px-font" style="font-size:17px">Seni tanıyalım</b>
     <p class="small muted" style="margin:6px 0 10px">~10 dakikalık test: sınıfın, zayıf noktan, sana özel XP kuralları ve öneriler.${S.meDraft ? " Kaldığın yerden devam edebilirsin." : ""}</p>
@@ -769,7 +778,7 @@ function questHtml(t, xpGiven) {
     <div class="bar" style="background:${CATS[t.cat]?.color}"></div>
     <div class="ic">${t.icon || CATS[t.cat]?.icon}</div>
     <div class="grow"><div class="t">${esc(t.title)}</div>
-      <div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${t.overdue ? `<span class="red">Gecikti</span>` : ""}<span class="xp-tag">+${xp} XP</span>${!done && tx.tags.length ? `<span class="tiny" style="color:var(--info)">${tx.tags[0].split(" ")[0]}</span>` : ""}</div></div>
+      <div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${t.overdue ? `<span class="red">Gecikti</span>` : ""}<span class="xp-tag">+${xp} XP</span>${!done && tx.tags.length ? `<span class="tiny" style="color:var(--info)">${tx.tags.map((x) => x.split(" ")[0]).join(" · ")}</span>` : ""}</div></div>
     <div class="check">${done ? "✓" : ""}</div></div>`;
 }
 const focusXp = (min) => Math.round(min * 0.6);
@@ -988,7 +997,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.1.2</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.1.3</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -1079,7 +1088,7 @@ const A = {
   "onb-next": () => {
     if (UI.onbStep === 0) {
       if (!String(F.name || "").trim()) { toast("Bir isim yaz 🙂"); return; }
-      S.profile.name = F.name.trim();
+      S.profile.name = cap(F.name);
     }
     UI.onbStep++;
     render();
@@ -1109,7 +1118,7 @@ const A = {
   "save-task": () => {
     if (!String(F.title || "").trim()) return toast("Görev adı yaz");
     if (F.type === "weekly" && !F.days.length) return toast("En az bir gün seç");
-    const data = { title: F.title.trim(), icon: F.icon, cat: F.cat, diff: +F.diff, type: F.type, days: F.type === "weekly" ? F.days : [], date: F.type === "once" ? F.date || dkey() : null, time: F.time || "", goal: F.goal || null };
+    const data = { title: cap(F.title), icon: F.icon, cat: F.cat, diff: +F.diff, type: F.type, days: F.type === "weekly" ? F.days : [], date: F.type === "once" ? F.date || dkey() : null, time: F.time || "", goal: F.goal || null };
     if (F.id) Object.assign(S.tasks.find((x) => x.id === F.id), data);
     else S.tasks.push({ id: uid(), createdAt: dkey(), ...data });
     save(); closeSheet(); render(); toast(F.id ? "Kaydedildi" : "Görev eklendi 🗡️");
@@ -1159,7 +1168,7 @@ const A = {
   },
   "save-reward": () => {
     if (!String(F.title || "").trim()) return toast("Ödül adı yaz");
-    const data = { title: F.title.trim(), icon: F.icon, mode: F.mode, level: F.mode === "level" ? Math.max(2, +F.level || 5) : null, cost: F.mode === "gold" ? Math.max(1, +F.cost || 100) : null, repeat: F.repeat === "1" };
+    const data = { title: cap(F.title), icon: F.icon, mode: F.mode, level: F.mode === "level" ? Math.max(2, +F.level || 5) : null, cost: F.mode === "gold" ? Math.max(1, +F.cost || 100) : null, repeat: F.repeat === "1" };
     if (F.id) Object.assign(S.rewards.find((x) => x.id === F.id), data);
     else S.rewards.push({ id: uid(), claims: [], ...data });
     save(); closeSheet(); render();
@@ -1358,7 +1367,7 @@ const A = {
   "pq-apply": () => applyPersona(),
   "pq-more": (el) => { const k = el.dataset.k; F[k] = (+F[k] || +el.dataset.d) + 1; rerenderSheet(); },
   "act-add": () => {
-    const label = String(F.newAct || "").trim();
+    const label = cap(F.newAct);
     if (!label) return toast("Bir etkinlik yaz");
     const id = "u_" + uid();
     F.customActs = [...(F.customActs || []), { id, label, cat: F.newActCat || "kisisel" }];
@@ -1368,7 +1377,7 @@ const A = {
   },
   "act-del": (el) => { F.customActs = (F.customActs || []).filter((a) => a.id !== el.dataset.k); delete F["l_" + el.dataset.k]; rerenderSheet(); },
   "chore-add-q": () => {
-    const name = String(F.newChore || "").trim();
+    const name = cap(F.newChore);
     if (!name) return toast("Bir ad yaz");
     const id = "u_" + uid();
     F.customChores = [...(F.customChores || []), { id, name, icon: "🔁", every: Math.max(1, +F.newChoreEvery || 7) }];
@@ -1404,7 +1413,7 @@ const A = {
   "chore-edit": (el) => { const c = S.chores.find((x) => x.id === el.dataset.id); F = { ...c, every: String(c.every) }; openSheet(choreForm); },
   "chore-save": () => {
     if (!String(F.name || "").trim()) return toast("Bir ad yaz");
-    const data = { name: F.name.trim(), icon: F.icon || "🔁", every: Math.max(1, +F.every || 3) };
+    const data = { name: cap(F.name), icon: F.icon || "🔁", every: Math.max(1, +F.every || 3) };
     if (F.id) Object.assign(S.chores.find((x) => x.id === F.id), data);
     else S.chores.push({ id: uid(), last: null, hist: [], ...data });
     save(); closeSheet(); render();

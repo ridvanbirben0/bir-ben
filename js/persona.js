@@ -1,5 +1,11 @@
 // Karakter Oluşturma testi: sorular, puanlama ve kişisel öneriler.
 
+// Kullanıcı yazısını büyük harfle başlat (Türkçe: i → İ, ı → I)
+export const cap = (v) => {
+  const t = String(v ?? "").trim();
+  return t ? t[0].toLocaleUpperCase("tr-TR") + t.slice(1) : t;
+};
+
 export const STATS = {
   zihin: { label: "Zihin", short: "ZİH", color: "#6cb6ff", desc: "Ders, öğrenme" },
   beden: { label: "Beden", short: "BED", color: "#7bd88f", desc: "Spor, uyku, sağlık" },
@@ -77,7 +83,7 @@ export function scoreClass(ans) {
   return Object.entries(s).sort((x, y) => y[1] - x[1])[0][0];
 }
 
-export const allActivities = (ans = {}) => ACTIVITIES.concat((ans.customActs || []).map((a) => [a.id, a.label, a.cat]));
+export const allActivities = (ans = {}) => ACTIVITIES.concat((ans.customActs || []).map((a) => [a.id, cap(a.label), a.cat]));
 export function topBlocker(ans) {
   const counts = {};
   for (let i = 1; i <= (+ans.wantN || 4); i++) {
@@ -95,25 +101,25 @@ export const PEAK_WINDOWS = { sabah: [6, 12], oglen: [12, 17], aksam: [17, 22], 
 export function buildProfile(ans) {
   const range = (n) => Array.from({ length: n }, (_, i) => i + 1);
   const ACTS = allActivities(ans);
-  const goals = range(+ans.goalN || 3).map((i) => ans[`g${i}`]?.trim() ? { id: "g" + i, title: ans[`g${i}`].trim(), stat: ans[`g${i}s`] || "zihin" } : null).filter(Boolean);
+  const goals = range(+ans.goalN || 3).map((i) => ans[`g${i}`]?.trim() ? { id: "g" + i, title: cap(ans[`g${i}`]), stat: ans[`g${i}s`] || "zihin" } : null).filter(Boolean);
   const likes = ACTS.filter(([id]) => ans["l_" + id] === "like").map(([id]) => id);
   const hates = ACTS.filter(([id]) => ans["l_" + id] === "hate").map(([id]) => id);
   const hatedCats = [...new Set(ACTS.filter(([id]) => hates.includes(id)).map((a) => a[2]))];
-  const wants = range(+ans.wantN || 4).map((i) => ans[`wt${i}`]?.trim() ? { title: ans[`wt${i}`].trim(), blocker: ans[`wb${i}`] || "baslama" } : null).filter(Boolean);
+  const wants = range(+ans.wantN || 4).map((i) => ans[`wt${i}`]?.trim() ? { title: cap(ans[`wt${i}`]), blocker: ans[`wb${i}`] || "baslama" } : null).filter(Boolean);
   const injuries = Object.fromEntries(Object.keys(INJURY_REGIONS).filter((r) => ans["inj_" + r]).map((r) => [r, ans["injs_" + r] || "hafif"]));
   const freedom = {
     sigara: ans.f_sigara ? { perDay: +ans.f_sigara_n || 0, mode: ans.f_sigara_mode || "kademeli", quitDate: ans.f_sigara_date || null, pack: +ans.f_sigara_pack || 0 } : null,
     alkol: ans.f_alkol ? { daysPerWeek: +ans.f_alkol_n || 0, goalDays: +ans.f_alkol_goal || 0 } : null,
     sosyal: ans.f_sosyal ? { goalMin: +ans.f_sosyal_min || 60 } : null,
-    kalkan: ans.f_kalkan ? { alias: (ans.f_kalkan_alias || "Kalkan").trim() || "Kalkan" } : null,
+    kalkan: ans.f_kalkan ? { alias: cap(ans.f_kalkan_alias) || "Kalkan" } : null,
   };
   const chores = CHORE_PRESETS.concat((ans.customChores || []).map((c) => [c.id, c.name, c.icon, c.every]))
-    .filter(([id]) => ans["c_" + id]).map(([id, name, icon, def]) => ({ id, name, icon, every: Math.max(1, +ans["ce_" + id] || def) }));
+    .filter(([id]) => ans["c_" + id]).map(([id, name, icon, def]) => ({ id, name: cap(name), icon, every: Math.max(1, +ans["ce_" + id] || def) }));
   return {
     done: true,
     cls: scoreClass(ans),
     penalty: ans.penalty === "evet",
-    dream: (ans.dream || "").trim(), future: (ans.future || "").trim(),
+    dream: cap(ans.dream), future: cap(ans.future),
     goals, likes, hates, hatedCats, wants,
     weakness: topBlocker(ans),
     wake: ans.wake || "08:00", bed: ans.bed || "00:00", sleepGoal: +ans.sleep || 8, peak: ans.peak || "aksam", density: ans.density || "orta",
