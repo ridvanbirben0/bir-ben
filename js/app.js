@@ -6,6 +6,7 @@ import { PAL, applyTheme, currentTheme, greeting, sunText, DEFAULT_PLACE } from 
 import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, BEARD_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, GLASSES, HATS, OUTFITS, DEFAULT_AVATAR, PRESET_RIDVAN, normalizeAvatar, outfitFor } from "./avatar.js";
 import { cap, allActivities, STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BLOCKERS, BLOCKER_TIPS, MOTIVE_Q, INJURY_REGIONS, CHORE_PRESETS, PEAK_WINDOWS, buildProfile, suggestions, pairingTip } from "./persona.js";
 import { freshSchool, classesOn, absences, defaultAbsLimit, upcomingExams, examTitle, addDaysK, toMin, EXAM_KINDS, COURSE_COLORS, PRESET_DEU_RIDVAN, PRESET_EXTRA_EXAMS, DEYSIS_URL, attendanceStats, PRESET_DEYSIS, periodsOf } from "./school.js";
+import { freshFree, TRACKERS, trackerLabel, FEELINGS, PLACES, ALTERNATIVES, initFromProfile, cigTarget, cigStats, alcStats, socStats, shieldStats, triggerInsights, hashPin } from "./freedom.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -88,6 +89,8 @@ const BADGES = [
   { id: "reward", e: "🎁", n: "Hak Ettin", test: (s) => s.stats.rewardsClaimed >= 1 },
   { id: "retest", e: "📈", n: "Gelişim Testi", test: (s) => s.fitness.tests.length >= 2 },
   { id: "karakter", e: "🪪", n: "Karakter Kartı", test: (s) => !!s.me?.done },
+  { id: "dayanis", e: "🕊️", n: "İlk Dayanış", test: (s) => (s.free?.urges || []).some((u) => u.resisted) },
+  { id: "temiz7", e: "🌿", n: "7 Temiz Gün", test: (s) => !!s.free?.on?.kalkan && shieldStats(s.free, dkey()).best >= 7 },
   { id: "kalkan", e: "🛡️", n: "Kalkanlı", test: (s) => Object.keys(s.shieldDays || {}).length >= 1 },
 ];
 
@@ -111,6 +114,7 @@ const fresh = () => ({
   fitness: { tests: [], program: null, sessions: [], active: null },
   meta: { updatedAt: 0, syncedUser: null, lastRoll: null, shieldAt: null },
   school: freshSchool(),
+  free: null,
   me: null, meDraft: null, statXp: null, shields: 1, shieldDays: {}, penaltyDays: {}, chores: [],
   prefs: { theme: "auto", lat: DEFAULT_PLACE.lat, lon: DEFAULT_PLACE.lon, place: DEFAULT_PLACE.place },
   avatar: { ...DEFAULT_AVATAR },
@@ -851,6 +855,122 @@ function termForm() {
   <button class="btn block mt2" data-a="term-save">Kaydet</button>`;
 }
 
+/* ================= ÖZGÜRLÜK ================= */
+function freeEnsure() {
+  if (!S.free) S.free = freshFree();
+  if (!S.free.initDone && S.me?.freedom) { initFromProfile(S.free, S.me.freedom, dkey()); S.free.initDone = true; save(); }
+  return S.free;
+}
+const freeOn = () => Object.values(S.free?.on || {}).some(Boolean);
+const tl = (id) => trackerLabel(S.free, id);
+
+function freeCheckinForm() {
+  const fr = S.free, k = F.day;
+  const step = (key, unit) => `<div class="row" style="gap:10px"><button class="btn ghost" data-a="step" data-k="${key}" data-v="-1" style="width:52px">−</button>
+    <div class="px-font center" style="font-size:30px;font-weight:700;min-width:70px">${F[key] ?? 0}</div><button class="btn ghost" data-a="step" data-k="${key}" data-v="1" style="width:52px">＋</button><span class="muted small">${unit}</span></div>`;
+  return `<div class="row between"><div><div class="label">${k === dkey() ? "Bugün" : fmtDate(k)}</div><h2 style="margin-top:4px">Gün sonu girişi</h2></div><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Dürüst giriş her zaman XP kazandırır. Hedefi tutturamadıysan da yaz; veri seni ilerletir, ceza yok.</p>
+  ${fr.on.sigara ? `<div class="card mt"><div class="row between"><b>${TRACKERS.sigara.icon} Sigara</b><span class="tiny muted">Hedef: en fazla ${cigTarget(fr.cfg.sigara, k)}</span></div><div class="mt" style="margin-top:10px">${step("cig", "adet")}</div></div>` : ""}
+  ${fr.on.alkol ? `<div class="card mt"><div class="row between"><b>${TRACKERS.alkol.icon} Alkol</b><span class="tiny muted">0 = alkolsüz gün</span></div><div class="mt" style="margin-top:10px">${step("alc", "kadeh / şişe")}</div></div>` : ""}
+  ${fr.on.sosyal ? `<div class="card mt"><div class="row between"><b>${TRACKERS.sosyal.icon} Sosyal medya</b><span class="tiny muted">Hedef: ${fr.cfg.sosyal.goalMin} dk</span></div>
+    <p class="tiny muted" style="margin:6px 0 8px">Ayarlar → Ekran Süresi'nden bugünkü toplamı bakabilirsin.</p>${seg("soc", [["15", "≤15"], ["30", "30"], ["60", "60"], ["90", "90"], ["120", "120"], ["180", "180+"]], F.soc)}</div>` : ""}
+  ${fr.on.kalkan ? `<div class="card mt"><b>${TRACKERS.kalkan.icon} ${esc(tl("kalkan"))}</b><div class="mt" style="margin-top:10px">${seg("kal", [["temiz", "Temiz gün"], ["kayma", "Kaydım"]], F.kal)}</div>
+    ${F.kal === "kayma" ? `<p class="tiny muted" style="margin:8px 0 0">Olur. Seri sıfırlanır ama en uzun serin rekor olarak kalır. Yarın yeni bir gün.</p>` : ""}</div>` : ""}
+  <button class="btn block mt2" data-a="free-save">Kaydet</button><div style="height:12px"></div>`;
+}
+function freeCheckinCard() {
+  if (!freeOn()) return "";
+  const today = dkey(), y = addDaysK(today, -1), h = new Date().getHours();
+  const needY = h < 12 && !S.free.log[y] && y >= Object.values(S.free.cfg).map((c) => c.start).sort()[0];
+  const needT = h >= 19 && !S.free.log[today];
+  if (!needY && !needT) return "";
+  const day = needY ? y : today;
+  return `<div class="card mt accent"><div class="row"><div class="grow"><div class="label" style="color:var(--acc)">Özgürlük</div><b class="px-font" style="font-size:16px">${needY ? "Dünün girişini yap" : "Gün sonu girişi"}</b><div class="tiny muted">30 saniye · dürüst giriş +XP</div></div>
+    <button class="btn sm" data-a="free-checkin" data-k="${day}">Gir</button></div></div>`;
+}
+function sosButton() {
+  if (!freeOn()) return "";
+  return `<button class="btn ghost block mt sos" data-a="sos-open">🆘 İsteğim geldi</button>`;
+}
+function sosView() {
+  const fr = S.free, st = F.stage || "who";
+  const head = `<div class="row between"><h2>🆘 İsteğim geldi</h2><button class="icon-btn" data-a="sos-close" aria-label="Kapat">✕</button></div>`;
+  const ids = Object.keys(TRACKERS).filter((id) => fr.on[id]);
+  if (st === "who") return `${head}<p class="small muted">Buna bastığın için tebrikler; en zor kısım fark etmek. İstek bir dalga gibidir: yükselir, birkaç dakikada söner.</p>
+    <div class="label mt2">Ne için?</div><div class="seg grid4" style="margin-top:8px">${ids.map((id) => `<button data-a="seg" data-k="tracker" data-v="${id}" class="${F.tracker === id ? "on" : ""}">${TRACKERS[id].icon} ${esc(tl(id))}</button>`).join("")}</div>
+    <div class="label mt2">Şu an nasıl hissediyorsun?</div><div class="seg grid4" style="margin-top:8px">${Object.entries(FEELINGS).map(([k, l]) => `<button data-a="seg" data-k="feeling" data-v="${k}" class="${F.feeling === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="label mt2">Neredesin?</div><div class="seg grid4" style="margin-top:8px">${Object.entries(PLACES).map(([k, l]) => `<button data-a="seg" data-k="place" data-v="${k}" class="${F.place === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    <button class="btn block mt2" data-a="sos-start">10 dakikalık sayacı başlat</button><div style="height:12px"></div>`;
+  if (st === "timer") {
+    const left = F.endAt - Date.now();
+    return `${head}<div class="center mt2"><div class="label">Dalgayı geçir</div>${left > 0 ? `<div class="timer-big" data-end="${F.endAt}" data-kind="urge">${mmss(left)}</div>` : `<div class="timer-big">Bitti</div>`}
+      <p class="small muted">Bu sürede şunlardan birini yap:</p></div>
+      ${ALTERNATIVES.map((a, i) => `<button class="starter ${F["alt" + i] ? "on" : ""}" data-a="tog" data-k="alt${i}" style="width:100%;text-align:left"><div class="grow small" style="font-weight:600">${a}</div><div class="check">${F["alt" + i] ? "✓" : ""}</div></button>`).join("")}
+      <div class="note mt">Şu an: <b>${FEELINGS[F.feeling] || ""} · ${PLACES[F.place] || ""}</b>. Bu ikili senin tetikleyicin olabilir; fark etmek, kontrolü geri almanın ilk adımı.</div>
+      <div class="row mt2"><button class="btn green grow" data-a="sos-end" data-v="1">Geçti, dayandım</button><button class="btn ghost" data-a="sos-end" data-v="0">Kaydım</button></div><div style="height:12px"></div>`;
+  }
+  return `${head}<div class="center mt2">${F.resisted ? `<div style="font-size:54px">🛡️</div><h2>Dayandın!</h2><p class="small muted">+30 XP · İrade. Bunu her yaptığında beynin "istek = mutlaka yap" bağını biraz daha zayıflatıyor.</p>`
+    : `<div style="font-size:54px">🌱</div><h2>Kaydettim</h2><p class="small muted">Suçluluk yok. Bunu kaydetmen bile önemli: hangi anlarda zorlandığını görüp ona göre plan yapacağız. +5 XP dürüstlük için.</p>`}</div>
+    <button class="btn block mt2" data-a="sos-close">Tamam</button>`;
+}
+function freePinView() {
+  const n = (F.pin || "").length;
+  return `<div class="center mt2"><div style="font-size:40px">🔒</div><h2>${F.setPin ? (F.pin1 ? "PIN'i tekrar gir" : "Yeni PIN belirle") : "Özgürlük kilitli"}</h2>
+    <div class="row" style="justify-content:center;gap:12px;margin:18px 0">${[0, 1, 2, 3].map((i) => `<i style="width:16px;height:16px;display:block;border:2px solid var(--ink);background:${i < n ? "var(--ink)" : "transparent"}"></i>`).join("")}</div></div>
+    <div class="pinpad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, "", 0, "⌫"].map((d) => d === "" ? "<span></span>" : `<button data-a="pin" data-v="${d}">${d}</button>`).join("")}</div>
+    ${F.setPin ? `<button class="btn ghost block mt" data-a="close-sheet">Vazgeç</button>` : ""}`;
+}
+function freeSettingsForm() {
+  const on = (id) => F["on_" + id];
+  return `<div class="row between"><h2>Özgürlük ayarları</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  ${tog("on_sigara", "🚬 Sigara")}
+  ${on("sigara") ? `<div class="card" style="margin:6px 0 10px"><div class="row"><label class="f grow" style="margin-top:0"><span>Başlangıç: günde</span>${inp("perDay", "number", "adet")}</label><label class="f grow" style="margin-top:0"><span>Paket (₺)</span>${inp("pack", "number", "₺")}</label></div>
+    <label class="f"><span>Yöntem</span>${seg("mode", [["kademeli", "Kademeli (her hafta ~%15)"], ["tarih", "Belirli tarihte bırak"]], F.mode)}</label>${F.mode === "tarih" ? `<label class="f"><span>Bırakma tarihi</span>${inp("quitDate", "date")}</label>` : ""}</div>` : ""}
+  ${tog("on_alkol", "🍺 Alkol")}
+  ${on("alkol") ? `<div class="card" style="margin:6px 0 10px"><label class="f" style="margin-top:0"><span>Haftalık hedef: en fazla kaç gün?</span>${inp("goalDays", "number", "1")}</label></div>` : ""}
+  ${tog("on_sosyal", "📱 Sosyal medya")}
+  ${on("sosyal") ? `<div class="card" style="margin:6px 0 10px"><label class="f" style="margin-top:0"><span>Günlük hedef</span>${seg("goalMin", [["30", "30 dk"], ["60", "1 sa"], ["90", "1,5 sa"], ["120", "2 sa"]], F.goalMin)}</label></div>` : ""}
+  ${tog("on_kalkan", "🛡️ Takma adlı takipçi (Kalkan)", "Ekranda ve bildirimlerde sadece takma ad görünür")}
+  ${on("kalkan") ? `<div class="card" style="margin:6px 0 10px"><label class="f" style="margin-top:0"><span>Takma ad</span>${inp("alias", "text", "Kalkan")}</label></div>` : ""}
+  <div class="label mt2">Gizlilik</div>
+  <div class="row mt" style="margin-top:8px"><div class="grow small">${S.free.pinHash ? "PIN kilidi açık" : "PIN kilidi kapalı"}</div>${S.free.pinHash ? `<button class="btn sm ghost" data-a="pin-off">Kaldır</button>` : `<button class="btn sm" data-a="pin-set">PIN koy</button>`}</div>
+  <button class="btn block mt2" data-a="free-settings-save">Kaydet</button><div style="height:12px"></div>`;
+}
+
+function renderFreedom() {
+  const fr = freeEnsure(), today = dkey();
+  if (fr.pinHash && !UI.freeUnlocked) return `<div class="card mt center" style="padding:28px 16px"><div style="font-size:40px">🔒</div><b class="px-font" style="font-size:17px">Bu bölüm kilitli</b><p class="small muted">PIN'inle aç.</p><button class="btn mt" data-a="pin-open">Kilidi aç</button></div>`;
+  if (!freeOn()) return `<div class="card mt center" style="padding:24px 16px"><div style="font-size:44px">🕊️</div><h2 class="mt">Özgürlük</h2>
+    <p class="small muted">Uzaklaşmak istediğin alışkanlıkları burada takip edersin. Kayma cezalandırılmaz; dürüst giriş ve dayandığın her istek XP kazandırır.</p>
+    <button class="btn mt" data-a="free-settings">Takipçileri seç</button></div>`;
+  const cards = [];
+  const cs = cigStats(fr, today);
+  if (cs) cards.push(`<div class="card mt"><div class="row between"><b class="px-font" style="font-size:16px">🚬 Sigara</b><span class="pill">${fr.cfg.sigara.mode === "tarih" ? "Bırakma: " + fmtShort(fr.cfg.sigara.quitDate) : "Kademeli"}</span></div>
+    <div class="stat-grid mt" style="margin-top:10px"><div class="stat"><b>${cs.target}</b><span>Bugünkü hedef (en fazla)</span></div><div class="stat"><b>${cs.today ?? "—"}</b><span>Bugün girilen</span></div>
+    <div class="stat"><b>${cs.avg7 != null ? cs.avg7.toFixed(1).replace(".", ",") : "—"}</b><span>7 gün ortalama (başlangıç ${fr.cfg.sigara.perDay})</span></div><div class="stat"><b>${cs.saved} ₺</b><span>Biriken para</span></div></div>
+    ${cs.under ? `<p class="tiny green" style="margin:8px 0 0">${cs.under} gündür hedefin altındasın.</p>` : ""}</div>`);
+  const as = alcStats(fr, today);
+  if (as) cards.push(`<div class="card mt"><b class="px-font" style="font-size:16px">🍺 Alkol</b>
+    <div class="stat-grid mt" style="margin-top:10px"><div class="stat"><b class="${as.days > as.goal ? "red" : ""}">${as.days}/${as.goal}</b><span>Bu hafta içilen gün / hedef</span></div><div class="stat"><b>${as.freeTotal}</b><span>Toplam alkolsüz gün</span></div></div></div>`);
+  const ss = socStats(fr, today);
+  if (ss) cards.push(`<div class="card mt"><b class="px-font" style="font-size:16px">📱 Sosyal medya</b>
+    <div class="stat-grid mt" style="margin-top:10px"><div class="stat"><b>${ss.today ?? "—"}${ss.today != null ? " dk" : ""}</b><span>Bugün · hedef ${ss.goal} dk</span></div><div class="stat"><b>${ss.avg7 != null ? ss.avg7 + " dk" : "—"}</b><span>7 gün ortalama · ${ss.under}/${ss.n} gün hedefte</span></div></div></div>`);
+  const ks = shieldStats(fr, today);
+  if (ks) cards.push(`<div class="card mt"><b class="px-font" style="font-size:16px">🛡️ ${esc(tl("kalkan"))}</b>
+    <div class="row mt" style="margin-top:10px;align-items:flex-end"><div class="px-font" style="font-size:52px;font-weight:700;line-height:1;color:var(--ok)">${ks.current}</div><div class="small muted" style="padding-bottom:6px">temiz gün</div></div>
+    ${xpBlocks(Math.min(100, Math.round((ks.current / (ks.current < 7 ? 7 : ks.current < 30 ? 30 : 90)) * 100)), 10, "ok")}
+    <div class="tiny muted" style="margin-top:6px">Sıradaki hedef: ${ks.current < 7 ? 7 : ks.current < 30 ? 30 : 90} gün · En uzun serin: ${ks.best} gün</div></div>`);
+  const ins = triggerInsights(fr.urges);
+  const insHtml = ins ? `<div class="card mt"><div class="label">Tetikleyicilerin (${ins.n} istek)</div><ul class="small" style="padding-left:18px;margin:8px 0 0;line-height:1.6">
+    ${ins.time ? `<li>İsteklerinin <b>%${ins.time.pct}</b>'i <b>${ins.time.key}</b> geliyor.</li>` : ""}${ins.feeling ? `<li>En sık his: <b>${FEELINGS[ins.feeling.key]}</b> (%${ins.feeling.pct}).</li>` : ""}${ins.place ? `<li>En sık yer: <b>${PLACES[ins.place.key]}</b> (%${ins.place.pct}).</li>` : ""}
+    <li>İsteklerin <b>%${ins.resisted}</b>'ine dayandın.</li></ul></div>`
+    : `<div class="card mt small muted">${fr.urges.length}/5 istek kaydedildi. 5 kayıttan sonra en çok hangi saatte, hangi hisle ve nerede zorlandığını göstereceğim.</div>`;
+  return `<div class="row mt"><button class="btn grow" data-a="sos-open">🆘 İsteğim geldi</button><button class="btn ghost" data-a="free-checkin" data-k="${today}">Gün sonu girişi</button></div>
+    ${cards.join("")}${insHtml}
+    <div class="row mt2"><button class="btn sm ghost grow" data-a="free-settings">Takipçileri düzenle</button>${fr.pinHash ? `<button class="btn sm ghost" data-a="free-lock">🔒 Kilitle</button>` : ""}</div>
+    <div class="note mt">Destek istersen ücretsiz: <a href="tel:171" style="color:var(--info)">ALO 171</a> (sigara bırakma) · <a href="tel:115" style="color:var(--info)">Yeşilay 115</a> (alkol ve diğer bağımlılıklar). Uzun süredir her gün yoğun alkol kullanıyorsan birden bırakmak tehlikeli olabilir; doktor desteğiyle azalt.</div>`;
+}
+
 /* ---------- Karşılama ---------- */
 function renderOnboarding() {
   const st = UI.onbStep;
@@ -947,11 +1067,13 @@ function renderToday() {
   ${nudge}
   ${focusCard}
   ${workoutCard}
+  ${freeEnsure() && freeCheckinCard()}
   ${todaySchool()}
   <div class="section-title"><h2>Bugün</h2><span class="small muted"><b class="${doneCount === ds.s && ds.s ? "green" : ""}">${doneCount}</b>/${ds.s}</span></div>
   ${ds.s ? `<div class="daybar" style="margin:-4px 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}
   ${sorted.length ? sorted.map((t) => questHtml(t, comp[t.id])).join("") : `<div class="card empty"><div class="e">🗡️</div>Bugün için görev yok.<br><button class="btn sm mt" data-a="add-task">+ Görev ekle</button></div>`}
   ${(() => { const due = S.chores.filter((c) => choreState(c).status !== "ok"); return due.length ? `<div class="section-title"><h2>Sorumluluklar</h2><span class="small muted">${due.length}</span></div>${due.map((c) => choreRow(c, true)).join("")}` : ""; })()}
+  ${sosButton()}
   <div class="row mt">
     <button class="btn ghost grow" data-a="focus-open">Odak modu</button>
     <button class="btn ghost grow" data-a="add-task">＋ Görev</button>
@@ -1017,9 +1139,15 @@ function taskForm() {
 
 /* ---------- Spor ---------- */
 function renderFit() {
+  UI.fitTab ||= "spor";
+  const tabs = [["spor", "Spor"], ["ozgurluk", "Özgürlük"]];
+  return `<div class="topbar"><h1>Gelişim</h1>${UI.fitTab === "spor" && S.fitness.program ? `<span class="chip">${GOALS[S.fitness.program.goal].emoji} ${GOALS[S.fitness.program.goal].label}</span>` : ""}</div>
+    <div class="seg">${tabs.map(([k, l]) => `<button data-a="ftab" data-v="${k}" class="${UI.fitTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    ${UI.fitTab === "ozgurluk" ? renderFreedom() : `<div class="mt">${fitSpor()}</div>`}`;
+}
+function fitSpor() {
   const fit = S.fitness, p = fit.program;
-  if (!p) return `<div class="topbar"><h1>Gelişim</h1></div>
-    <div class="card glow center" style="padding:26px 18px">
+  if (!p) return `    <div class="card glow center" style="padding:26px 18px">
       <div style="font-size:54px">🏋️</div><h2 class="mt">Önce seni tanıyalım</h2>
       <p class="muted small">10-15 dakikalık bir başlangıç testi: şınav, plank, squat ve dambılla iki hareket. Sonuçlara göre evde, dambıl ve Z barla yapacağın programını çıkarırım.</p>
       <button class="btn block mt" data-a="fit-test">Testi başlat</button>
@@ -1030,8 +1158,7 @@ function renderFit() {
   const next = p.workouts[p.next % p.workouts.length];
   const done = sessionOn(k);
   const g = GOALS[p.goal];
-  return `<div class="topbar"><h1>Gelişim</h1><span class="chip">${g.emoji} ${g.label}</span></div>
-  ${fit.active ? `<div class="card workout-hero"><div class="row between"><div><div class="tiny muted" style="font-weight:800">DEVAM EDEN</div><h3>${esc(p.workouts.find((w) => w.id === fit.active.workoutId)?.name)}</h3></div><button class="btn sm" data-a="open-session">Devam ▶</button></div></div>`
+  return `  ${fit.active ? `<div class="card workout-hero"><div class="row between"><div><div class="tiny muted" style="font-weight:800">DEVAM EDEN</div><h3>${esc(p.workouts.find((w) => w.id === fit.active.workoutId)?.name)}</h3></div><button class="btn sm" data-a="open-session">Devam ▶</button></div></div>`
     : `<div class="card workout-hero">
       <div class="tiny" style="font-weight:800;color:var(--orange)">${done ? "BUGÜN TAMAMLANDI ✓" : isTrainingDay(k) ? "BUGÜN ANTRENMAN GÜNÜ" : "BUGÜN DİNLENME GÜNÜ"}</div>
       <h2 style="margin-top:4px">${done ? "Sıradaki: " : ""}${esc(next.name)}</h2>
@@ -1189,7 +1316,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.2.2</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.3</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -1549,6 +1676,82 @@ const A = {
       save(); applyTheme(S.prefs); rerenderSheet(); render(); toast("Konum kaydedildi");
     }, () => { el.disabled = false; toast("Konum alınamadı, İzmir kullanılıyor"); }, { timeout: 10000, maximumAge: 864e5 });
   },
+  ftab: (el) => { UI.fitTab = el.dataset.v; render(); },
+  "free-checkin": (el) => {
+    freeEnsure();
+    const k = el.dataset.k || dkey(), v = S.free.log[k] || {};
+    F = { day: k, cig: v.sigara ?? (S.free.on.sigara ? cigTarget(S.free.cfg.sigara, k) : 0), alc: v.alkol ?? 0, soc: v.sosyal != null ? String(v.sosyal) : "", kal: v.kalkan || "" };
+    openSheet(freeCheckinForm, true);
+  },
+  step: (el) => { const k = el.dataset.k; F[k] = Math.max(0, (+F[k] || 0) + +el.dataset.v); rerenderSheet(); },
+  "free-save": () => {
+    const fr = S.free, k = F.day;
+    if (fr.on.sosyal && F.soc === "") return toast("Sosyal medya süresini seç");
+    if (fr.on.kalkan && !F.kal) return toast(`${tl("kalkan")} için seçim yap`);
+    const entry = {};
+    let xp = 0;
+    if (fr.on.sigara) { entry.sigara = +F.cig || 0; xp += 10 + (entry.sigara <= cigTarget(fr.cfg.sigara, k) ? 15 : 0); }
+    if (fr.on.alkol) { entry.alkol = +F.alc || 0; xp += 10 + (entry.alkol === 0 ? 15 : 0); }
+    if (fr.on.sosyal) { entry.sosyal = +F.soc; xp += 10 + (entry.sosyal <= fr.cfg.sosyal.goalMin ? 15 : 0); }
+    if (fr.on.kalkan) { entry.kalkan = F.kal; xp += 10 + (F.kal === "temiz" ? 15 : 0); }
+    fr.log[k] = entry;
+    const prev = fr.xpGiven[k] || 0, delta = xp - prev;
+    fr.xpGiven[k] = xp;
+    addStat("irade", delta);
+    closeSheet();
+    if (delta) grant(delta, Math.round(delta / 2), "İrade"); else save();
+    render();
+    if (F.kal === "kayma") setTimeout(() => toast("Kaydettim. Yarın yeni bir gün 🌱"), 600);
+  },
+  "sos-open": () => { freeEnsure(); const ids = Object.keys(TRACKERS).filter((id) => S.free.on[id]); F = { stage: "who", tracker: ids[0], feeling: "", place: "" }; openSheet(sosView, true); },
+  "sos-start": () => { if (!F.feeling || !F.place) return toast("Hissini ve yerini seç"); F.stage = "timer"; F.endAt = Date.now() + 10 * 60000; F.startT = Date.now(); rerenderSheet(); },
+  "sos-end": (el) => {
+    const resisted = el.dataset.v === "1";
+    S.free.urges.push({ t: F.startT || Date.now(), day: dkey(), tracker: F.tracker, feeling: F.feeling, place: F.place, resisted, alts: ALTERNATIVES.filter((_, i) => F["alt" + i]) });
+    F.stage = "done"; F.resisted = resisted;
+    const xp = resisted ? 30 : 5;
+    addStat("irade", xp); grant(xp, Math.round(xp / 2), resisted ? "Dayandın" : "Dürüstlük");
+    if (resisted) confetti();
+    rerenderSheet();
+  },
+  "sos-close": () => { if (F.stage === "timer" && !confirm("Sayaç bitmeden çıkmak istiyor musun? Bu istek kaydedilmez.")) return; closeSheet(); render(); },
+  "free-settings": () => {
+    freeEnsure(); const c = S.free.cfg;
+    F = { on_sigara: !!S.free.on.sigara, on_alkol: !!S.free.on.alkol, on_sosyal: !!S.free.on.sosyal, on_kalkan: !!S.free.on.kalkan,
+      perDay: c.sigara?.perDay ?? "", pack: c.sigara?.pack ?? "", mode: c.sigara?.mode || "kademeli", quitDate: c.sigara?.quitDate || "",
+      goalDays: c.alkol?.goalDays ?? 1, goalMin: String(c.sosyal?.goalMin || 60), alias: c.kalkan?.alias || "Kalkan" };
+    openSheet(freeSettingsForm, true);
+  },
+  "free-settings-save": () => {
+    const fr = S.free, today = dkey();
+    if (F.on_sigara && !(+F.perDay > 0)) return toast("Günde kaç sigara içtiğini yaz");
+    if (F.on_sigara && F.mode === "tarih" && !F.quitDate) return toast("Bırakma tarihini seç");
+    fr.on = { sigara: !!F.on_sigara, alkol: !!F.on_alkol, sosyal: !!F.on_sosyal, kalkan: !!F.on_kalkan };
+    if (F.on_sigara) fr.cfg.sigara = { ...(fr.cfg.sigara || { start: today }), perDay: +F.perDay, pack: +F.pack || 0, mode: F.mode, quitDate: F.mode === "tarih" ? F.quitDate : null };
+    if (F.on_alkol) fr.cfg.alkol = { ...(fr.cfg.alkol || { start: today }), goalDays: Math.max(0, +F.goalDays || 0) };
+    if (F.on_sosyal) fr.cfg.sosyal = { ...(fr.cfg.sosyal || { start: today }), goalMin: +F.goalMin || 60 };
+    if (F.on_kalkan) fr.cfg.kalkan = { ...(fr.cfg.kalkan || { start: today }), alias: cap(F.alias) || "Kalkan" };
+    fr.initDone = true;
+    save(); closeSheet(); render();
+  },
+  "pin-set": () => { F = { setPin: true, pin: "", pin1: null }; openSheet(freePinView); },
+  "pin-open": () => { F = { setPin: false, pin: "" }; openSheet(freePinView); },
+  "pin-off": () => { if (confirm("PIN kilidi kaldırılsın mı?")) { S.free.pinHash = null; save(); rerenderSheet(); } },
+  "free-lock": () => { UI.freeUnlocked = false; render(); },
+  pin: async (el) => {
+    const d = el.dataset.v;
+    F.pin = d === "⌫" ? (F.pin || "").slice(0, -1) : ((F.pin || "") + d).slice(0, 4);
+    rerenderSheet();
+    if (F.pin.length < 4) return;
+    if (F.setPin) {
+      if (!F.pin1) { F.pin1 = F.pin; F.pin = ""; rerenderSheet(); return; }
+      if (F.pin1 !== F.pin) { toast("PIN'ler eşleşmedi, tekrar dene"); F.pin1 = null; F.pin = ""; rerenderSheet(); return; }
+      S.free.pinHash = await hashPin(F.pin); UI.freeUnlocked = true; save(); closeSheet(); render(); toast("🔒 PIN kilidi açıldı");
+    } else {
+      if ((await hashPin(F.pin)) === S.free.pinHash) { UI.freeUnlocked = true; closeSheet(); render(); }
+      else { toast("Yanlış PIN"); F.pin = ""; rerenderSheet(); }
+    }
+  },
   ptab: (el) => { UI.planTab = el.dataset.v; render(); },
   wk: (el) => { UI.weekStart = addDaysK(UI.weekStart, +el.dataset.v); UI.planDay = UI.weekStart; render(); },
   pday: (el) => { UI.planDay = el.dataset.k; UI.weekStart = addDaysK(el.dataset.k, -wday(el.dataset.k)); render(); },
@@ -1813,6 +2016,7 @@ setInterval(() => {
     const end = +el.dataset.end;
     el.textContent = mmss(end - now);
     if (end <= now && el.dataset.kind === "focus") { navigator.vibrate?.(300); toast("🧠 Odak süresi bitti! XP'ni al"); render(); }
+    if (end <= now && el.dataset.kind === "urge") { el.removeAttribute("data-end"); el.textContent = "Bitti"; navigator.vibrate?.([200, 100, 200]); toast("Dalga geçti. Nasıl hissediyorsun?"); }
   });
   document.querySelectorAll("[data-since]").forEach((el) => (el.textContent = mmss(now - +el.dataset.since)));
   if (UI.restEnd) {
@@ -1824,7 +2028,7 @@ setInterval(() => {
   if (dkey() !== UI.lastDay) { UI.lastDay = dkey(); rollover(); render(); }
   if (applyTheme(S.prefs) && !sheetFn) render();
 }, 1000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden && !sheetFn) render(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) UI.freeUnlocked = false; if (!document.hidden && !sheetFn) render(); });
 
 /* ---------------- Başlat ---------------- */
 applyTheme(S.prefs);
