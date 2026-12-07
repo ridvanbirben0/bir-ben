@@ -31,11 +31,22 @@ export function classesOn(sc, k) {
   return out.sort((a, b) => toMin(a.slot.s) - toMin(b.slot.s));
 }
 
+export const DEYSIS_URL = "https://deysis.deu.edu.tr";
+// absBase: DEYSIS'ten girilen sayı (absBaseDate tarihine kadar); sonrası uygulamadaki işaretlerden sayılır
 export function absences(sc, c) {
   let n = +c.absBase || 0;
-  for (const [key, v] of Object.entries(sc.att || {})) if (key.split("|")[1] === c.id && (v === "gitmedim" || v === "gitmeyecegim")) n++;
+  for (const [key, v] of Object.entries(sc.att || {})) {
+    const [day, cid] = key.split("|");
+    if (cid !== c.id || (c.absBaseDate && day <= c.absBaseDate)) continue;
+    if (v === "gitmedim" || v === "gitmeyecegim") n++;
+  }
   return n;
 }
+// Sonradan eklenen sınavlar (programı önceden yüklemiş olanlara da eklenir)
+export const PRESET_EXTRA_EXAMS = [
+  { id: "f_ese2037", courseId: "ese2037", kind: "final", date: "2027-01-04", time: "11:00", room: "Maden Mühendisliği MDN 1", prep: 14 },
+  { id: "b_ese2037", courseId: "ese2037", kind: "but", date: "2027-01-18", time: "11:00", room: "Maden Mühendisliği MDN 6", prep: 0, optional: true },
+];
 export const sessionsPerWeek = (c) => (c.slots || []).length;
 export const defaultAbsLimit = (c) => Math.floor(0.3 * 14 * Math.max(1, sessionsPerWeek(c)));
 
@@ -68,4 +79,5 @@ export const PRESET_DEU_RIDVAN = {
     { id: "b_eed2008", courseId: "eed2008", kind: "but", date: "2027-01-19", time: "09:00", room: "Zemin Amfi + Derslik A", prep: 0, optional: true },
     { id: "b_mme1115", courseId: "mme1115", kind: "but", date: "2027-01-22", time: "09:00", room: "Derslik B", prep: 0, optional: true },
   ],
+  deysis: true,
 };

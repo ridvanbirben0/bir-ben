@@ -5,7 +5,7 @@ import {
 import { PAL, applyTheme, currentTheme, greeting, sunText, DEFAULT_PLACE } from "./theme.js";
 import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, BEARD_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, GLASSES, HATS, OUTFITS, DEFAULT_AVATAR, PRESET_RIDVAN, normalizeAvatar, outfitFor } from "./avatar.js";
 import { cap, allActivities, STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BLOCKERS, BLOCKER_TIPS, MOTIVE_Q, INJURY_REGIONS, CHORE_PRESETS, PEAK_WINDOWS, buildProfile, suggestions, pairingTip } from "./persona.js";
-import { freshSchool, classesOn, absences, defaultAbsLimit, upcomingExams, examTitle, addDaysK, toMin, EXAM_KINDS, COURSE_COLORS, PRESET_DEU_RIDVAN } from "./school.js";
+import { freshSchool, classesOn, absences, defaultAbsLimit, upcomingExams, examTitle, addDaysK, toMin, EXAM_KINDS, COURSE_COLORS, PRESET_DEU_RIDVAN, PRESET_EXTRA_EXAMS, DEYSIS_URL } from "./school.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -127,6 +127,7 @@ function normalize(raw) {
   o.avatar = normalizeAvatar(o.avatar);
   o.chores ||= []; o.shieldDays ||= {}; o.penaltyDays ||= {};
   o.school = Object.assign(freshSchool(), o.school);
+  for (const ex of PRESET_EXTRA_EXAMS) if (o.school.courses.some((c) => c.id === ex.courseId) && !o.school.exams.some((e) => e.id === ex.id)) { o.school.exams.push({ ...ex }); o._needPrep = true; }
   (o.tasks || []).forEach((t) => (t.title = cap(t.title)));
   (o.rewards || []).forEach((r) => (r.title = cap(r.title)));
   o.chores.forEach((c) => (c.name = cap(c.name)));
@@ -705,7 +706,7 @@ function classRow(x, k) {
   if (c.attend === false) act = `<span class="pill">Muaf</span>`;
   else if (att) act = `<button class="pill ${att === "gittim" ? "green" : "red"}" data-a="att-clear" data-k="${key}" style="padding:6px 9px">${{ gittim: "Gittim ✓", gitmedim: "Gitmedim", gitmeyecegim: "Gitmeyeceğim" }[att]}</button>`;
   else if (phase === "before") act = `<button class="btn sm ghost" data-a="att" data-k="${key}" data-v="gitmeyecegim">Gitmeyeceğim</button>`;
-  else act = `<div class="row" style="gap:6px"><button class="btn sm green" data-a="att" data-k="${key}" data-v="gittim">Gittim</button><button class="btn sm ghost" data-a="att" data-k="${key}" data-v="gitmedim">Gitmedim</button></div>`;
+  else act = `<div class="row wrap" style="gap:6px">${S.school.deysis && phase === "during" ? `<button class="btn sm" data-a="att-qr" data-k="${key}">QR yoklama ↗</button>` : ""}<button class="btn sm green" data-a="att" data-k="${key}" data-v="gittim">Gittim</button><button class="btn sm ghost" data-a="att" data-k="${key}" data-v="gitmedim">Gitmedim</button></div>`;
   return `<div class="quest" style="${c.attend === false ? "opacity:.6" : ""}"><div class="bar" style="background:${c.color}"></div>
     <div style="width:54px;flex:none;text-align:center"><div class="px-font" style="font-size:16px;font-weight:700">${s.s}</div><div class="tiny muted">${s.e}</div></div>
     <div class="grow"><div class="t">${esc(c.name)}</div><div class="meta"><span>${esc(c.code || "")}</span>${s.room ? `<span>${esc(s.room)}</span>` : ""}${when ? `<span style="color:var(--info)">${when}</span>` : ""}
@@ -784,6 +785,8 @@ function planSchool() {
     <div style="width:56px;flex:none;text-align:center"><div class="px-font" style="font-size:22px;font-weight:700">${daysUntil(e.date)}</div><div class="tiny muted">gün</div></div>
     <div class="grow"><div class="t">${esc(examTitle(sc, e))}</div><div class="meta"><span>${fmtShort(e.date)} ${DAYS[wday(e.date)]} · ${e.time}</span>${e.room ? `<span>${esc(e.room)}</span>` : ""}${e.optional ? "<span>Gerekirse</span>" : +e.prep ? `<span>${e.prep} gün önceden hazırlık</span>` : ""}</div></div><span class="muted">›</span></button>`).join("");
   return `${!sc.courses.length && isRidvan() ? `<div class="card mt accent"><b class="px-font" style="font-size:16px">Ders programın hazır</b><p class="small muted" style="margin:6px 0 10px">DEÜ EEE 2026 Güz: 4 ders (EMT'nin pazartesi 16:10 saati, Türk Dili muafiyeti dahil), final ve bütünleme tarihleri, sınav hazırlık görevleri.</p><button class="btn block" data-a="school-preset">Programımı yükle</button></div>` : ""}
+  ${sc.courses.length ? `<div class="card mt row"><div class="grow"><b class="px-font" style="font-size:15px">DEYSIS e-yoklama</b><div class="tiny muted">${sc.deysis ? "Derste \"QR yoklama\" butonu DEYSIS'i açar ve seni \"Gittim\" olarak işaretler." : "Okulun QR yoklama sistemine kısayol."}</div></div>
+    ${sc.deysis ? `<a class="btn sm ghost" href="${DEYSIS_URL}" target="_blank" rel="noopener">Aç ↗</a>` : `<button class="btn sm" data-a="deysis-on">Bağla</button>`}</div>` : ""}
   <div class="section-title"><h2>Derslerim</h2><button class="btn sm ghost" data-a="course-new">＋ Ders</button></div>
   ${courses || `<div class="card small muted">Henüz ders yok.</div>`}
   <div class="section-title"><h2>Sınavlar</h2><button class="btn sm ghost" data-a="exam-new">＋ Sınav</button></div>
@@ -800,7 +803,8 @@ function courseForm() {
   <div class="row"><label class="f" style="width:120px"><span>Kod</span>${inp("code", "text", "EED 2008")}</label><label class="f grow"><span>Ders adı</span>${inp("name", "text", "Electromagnetic Theory")}</label></div>
   <label class="f"><span>Renk</span><div class="swatches">${COURSE_COLORS.map((c) => `<button data-a="seg" data-k="color" data-v="${c}" class="${F.color === c ? "on" : ""}" style="background:${c}" aria-label="Renk"></button>`).join("")}</div></label>
   <label class="f"><span>Devam</span>${seg("attend", [["1", "Derse gidiyorum"], ["0", "Muafım / gitmiyorum"]], F.attend)}</label>
-  ${F.attend === "1" ? `<div class="row"><label class="f grow"><span>Devamsızlık hakkı</span>${inp("absLimit", "number", "varsayılan")}</label><label class="f grow"><span>Şimdiye kadarki devamsızlık</span>${inp("absBase", "number", "0")}</label></div>` : ""}
+  ${F.attend === "1" ? `<div class="row"><label class="f grow"><span>Devamsızlık hakkı</span>${inp("absLimit", "number", "varsayılan")}</label><label class="f grow"><span>${S.school.deysis ? "DEYSIS'teki devamsızlık" : "Şimdiye kadarki devamsızlık"}</span>${inp("absBase", "number", "0")}</label></div>
+  <p class="tiny muted">${S.school.deysis ? `DEYSIS'teki sayıyı girdiğinde sayaç bugünden itibaren uygulamadaki işaretlerinle devam eder. Ara sıra <a href="${DEYSIS_URL}" target="_blank" rel="noopener" style="color:var(--info)">DEYSIS</a>'e bakıp güncelleyebilirsin.` : "Bu sayı girildiği günden sonra uygulamadaki işaretlerinle artar."}${F.absBaseDate ? ` Son güncelleme: ${fmtShort(F.absBaseDate)}.` : ""}</p>` : ""}
   <div class="label mt2">Ders saatleri</div>
   ${Array.from({ length: n }, (_, i) => `<div class="card mt" style="padding:10px">
     <div class="seg days">${DAYS.map((d, j) => `<button data-a="seg" data-k="s${i}d" data-v="${j}" class="${String(F["s" + i + "d"]) === String(j) ? "on" : ""}">${d}</button>`).join("")}</div>
@@ -1166,7 +1170,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.2</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.2.1</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -1535,12 +1539,20 @@ const A = {
     if (v === "gittim") { addStat("zihin", 15); grant(15, 8, "Derste"); } else save();
     render();
   },
+  "att-qr": (el) => {
+    window.open(DEYSIS_URL, "_blank", "noopener");
+    const key = el.dataset.k;
+    S.school.att[key] = "gittim";
+    addStat("zihin", 15); grant(15, 8, "Derste");
+    render();
+  },
   "att-clear": (el) => {
     const key = el.dataset.k;
     if (S.school.att[key] === "gittim") { S.xp = Math.max(0, S.xp - 15); S.gold = Math.max(0, S.gold - 8); addStat("zihin", -15); }
     delete S.school.att[key];
     save(); render();
   },
+  "deysis-on": () => { S.school.deysis = true; save(); render(); },
   "school-preset": () => {
     S.school = Object.assign(freshSchool(), JSON.parse(JSON.stringify(PRESET_DEU_RIDVAN)));
     syncPrepTasks(); save(); render(); confetti();
@@ -1549,7 +1561,7 @@ const A = {
   "course-new": () => { F = { code: "", name: "", color: COURSE_COLORS[S.school.courses.length % COURSE_COLORS.length], attend: "1", absLimit: "", absBase: "0", slotN: 1, s0d: "0", s0s: "09:00", s0e: "10:40", s0r: "" }; openSheet(courseForm, true); },
   "course-edit": (el) => {
     const c = S.school.courses.find((x) => x.id === el.dataset.id);
-    F = { id: c.id, code: c.code, name: c.name, color: c.color, attend: c.attend === false ? "0" : "1", absLimit: c.absLimit ?? "", absBase: String(c.absBase || 0), note: c.note, slotN: (c.slots || []).length };
+    F = { id: c.id, code: c.code, name: c.name, color: c.color, attend: c.attend === false ? "0" : "1", absLimit: c.absLimit ?? "", absBase: String(c.absBase || 0), absBaseDate: c.absBaseDate || null, note: c.note, slotN: (c.slots || []).length };
     (c.slots || []).forEach((sl, i) => Object.assign(F, { ["s" + i + "d"]: String(sl.d), ["s" + i + "s"]: sl.s, ["s" + i + "e"]: sl.e, ["s" + i + "r"]: sl.room || "" }));
     openSheet(courseForm, true);
   },
@@ -1562,7 +1574,10 @@ const A = {
   "course-save": () => {
     if (!String(F.name || "").trim()) return toast("Ders adını yaz");
     const slots = Array.from({ length: +F.slotN || 0 }, (_, i) => ({ d: +F["s" + i + "d"], s: F["s" + i + "s"] || "09:00", e: F["s" + i + "e"] || "10:00", room: cap(F["s" + i + "r"] || "") }));
-    const data = { code: String(F.code || "").trim().toLocaleUpperCase("tr-TR"), name: cap(F.name), color: F.color, attend: F.attend !== "0", absLimit: F.absLimit === "" ? null : +F.absLimit, absBase: +F.absBase || 0, slots, note: F.note };
+    const prev = F.id ? S.school.courses.find((x) => x.id === F.id) : null;
+    const absBase = +F.absBase || 0;
+    const absBaseDate = prev && +prev.absBase === absBase ? prev.absBaseDate || null : dkey();
+    const data = { code: String(F.code || "").trim().toLocaleUpperCase("tr-TR"), name: cap(F.name), color: F.color, attend: F.attend !== "0", absLimit: F.absLimit === "" ? null : +F.absLimit, absBase, absBaseDate, slots, note: F.note };
     if (F.id) Object.assign(S.school.courses.find((x) => x.id === F.id), data);
     else S.school.courses.push({ id: uid(), ...data });
     syncPrepTasks(); save(); closeSheet(); render();
@@ -1792,6 +1807,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && !s
 
 /* ---------------- Başlat ---------------- */
 applyTheme(S.prefs);
+if (S._needPrep) { delete S._needPrep; syncPrepTasks(); save(); }
 rollover();
 $("#tabbar").innerHTML = [
   ["today", "home", "Bugün"], ["tasks", "cal", "Plan"], null, ["fit", "dumb", "Gelişim"], ["me", "user", "Ben"],
