@@ -9,6 +9,7 @@ import { cap, allActivities, STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BL
 import { freshSchool, classesOn, absences, defaultAbsLimit, upcomingExams, examTitle, addDaysK, toMin, EXAM_KINDS, COURSE_COLORS, PRESET_DEU_RIDVAN, PRESET_EXTRA_EXAMS, DEYSIS_URL, attendanceStats, PRESET_DEYSIS, periodsOf } from "./school.js";
 import { freshFree, TRACKERS, trackerLabel, FEELINGS, PLACES, ALTERNATIVES, initFromProfile, cigTarget, cigStats, alcStats, socStats, shieldStats, triggerInsights, hashPin } from "./freedom.js";
 import { freshHealth, wakeTimesFrom, bedTimesFor, cyclesForGoal, finishSleep, sleepMin, sleepXp, sleepStats, dosesOn, medAdherence, applyEvents, hm, durText, FALL } from "./health.js";
+import { PTYPES, PICONS, PSTATUS, freshProjects, newItem, newProject, lastStage, progress, stageCounts, weekMin, totalMin, daysSinceWork, workXp, hText, presetRidvan } from "./projects.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -119,6 +120,7 @@ const fresh = () => ({
   school: freshSchool(),
   free: null,
   health: null,
+  projects: null,
   me: null, meDraft: null, statXp: null, shields: 1, shieldDays: {}, penaltyDays: {}, chores: [],
   prefs: { theme: "auto", lat: DEFAULT_PLACE.lat, lon: DEFAULT_PLACE.lon, place: DEFAULT_PLACE.place },
   avatar: { ...DEFAULT_AVATAR },
@@ -157,6 +159,7 @@ function normalize(raw) {
     o.statXp.odak += Math.round((o.stats?.focusMin || 0) * 0.6);
   }
   o.notify.ig = Object.assign(fresh().notify.ig, o.notify.ig);
+  if (o.projects) o.projects = Object.assign(freshProjects(), o.projects);
   if (o.health) { const fh = freshHealth(); o.health = Object.assign(fh, o.health); o.health.sleep = Object.assign(freshHealth().sleep, o.health.sleep); }
   return o;
 }
@@ -1044,7 +1047,7 @@ function renderToday() {
   let focusCard = "";
   if (S.focus) {
     const doneF = Date.now() >= S.focus.endAt;
-    focusCard = `<div class="card cyan-glow mt"><div class="row between"><div><div class="label" style="color:var(--info)">Odak modu · ${S.focus.min} dk</div>
+    focusCard = `<div class="card cyan-glow mt"><div class="row between"><div><div class="label" style="color:var(--info)">Odak modu · ${S.focus.min} dk${S.focus.project && projById(S.focus.project) ? " · " + esc(projById(S.focus.project).name) : ""}</div>
       <div class="px-font" style="font-size:32px;font-weight:700;font-variant-numeric:tabular-nums" ${doneF ? "" : `data-end="${S.focus.endAt}" data-kind="focus"`}>${doneF ? "Bitti! 🎉" : mmss(S.focus.endAt - Date.now())}</div></div>
       ${doneF ? `<button class="btn sm cyan" data-a="focus-claim">+${focusXp(S.focus.min)} XP al</button>` : `<button class="btn sm ghost" data-a="focus-cancel">Bırak</button>`}</div></div>`;
   }
@@ -1103,10 +1106,10 @@ const focusXp = (min) => Math.round(min * 0.6);
 /* ---------- Görevler ---------- */
 function renderTasks() {
   UI.planTab ||= "hafta";
-  const tabs = [["hafta", "Hafta"], ["gorev", "Görevler"], ["okul", "Okul"]];
+  const tabs = [["hafta", "Hafta"], ["gorev", "Görevler"], ["okul", "Okul"], ["proje", "Projeler"]];
   return `<div class="topbar"><h1>Plan</h1><button class="icon-btn" data-a="add-task" aria-label="Görev ekle">＋</button></div>
     <div class="seg">${tabs.map(([k, l]) => `<button data-a="ptab" data-v="${k}" class="${UI.planTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
-    ${UI.planTab === "hafta" ? planWeek() : UI.planTab === "okul" ? planSchool() : planTasks()}`;
+    ${UI.planTab === "hafta" ? planWeek() : UI.planTab === "okul" ? planSchool() : UI.planTab === "proje" ? planProjects() : planTasks()}`;
 }
 function planTasks() {
   const active = S.tasks.filter((t) => !t.deletedAt);
@@ -1345,6 +1348,117 @@ async function pullInbox() {
     else if (changed) save();
     if (changed && !sheetFn) render();
   } catch { /* sunucu fonksiyonu eski olabilir */ } finally { inboxBusy = false; }
+}
+
+/* ---------- Projeler ---------- */
+function projEnsure() {
+  if (!S.projects) S.projects = freshProjects();
+  const P = S.projects;
+  if (!P.wishSeeded && S.me?.wants?.length) { P.wishes.push(...S.me.wants.map((w) => ({ id: uid(), title: w.title, done: 0 }))); P.wishSeeded = true; }
+  return P;
+}
+const projById = (id) => S.projects?.list.find((p) => p.id === id);
+function projCard(p) {
+  const k = dkey(), wm = weekMin(p, k), pr = progress(p), ds = daysSinceWork(p, k);
+  const T = PTYPES[p.type];
+  const cnt = stageCounts(p);
+  return `<button class="card proj mt" data-a="proj-open" data-id="${p.id}" style="width:100%;text-align:left;color:var(--ink)">
+    <div class="row"><div class="ic">${p.icon}</div><div class="grow"><b class="px-font" style="font-size:16px">${esc(p.name)}</b>
+      <div class="tiny muted">${T.label}${p.deadline ? ` · son tarih ${fmtShort(p.deadline)}` : ""}${p.status !== "aktif" ? ` · ${PSTATUS[p.status]}` : ""}</div></div>
+      ${p.items.length ? `<b class="px-font" style="font-size:18px;color:var(--acc)">%${pr}</b>` : ""}</div>
+    ${p.items.length ? `<div class="progress-mini mt"><div style="width:${pr}%"></div></div>
+      <div class="chips" style="margin-top:8px">${T.stages.map((s, i) => (cnt[i] ? `<span class="chip">${s} <b>${cnt[i]}</b></span>` : "")).join("")}</div>` : `<div class="tiny muted mt">Henüz ${T.items.toLowerCase()} yok. Açıp ekle.</div>`}
+    ${p.status === "aktif" ? `<div class="row between tiny" style="margin-top:8px"><span class="muted">Bu hafta <b style="color:var(--ink)">${hText(wm)}</b>${p.weeklyMin ? ` / ${hText(p.weeklyMin)}` : ""}</span>
+      ${ds === null ? `<span class="muted">Henüz çalışma kaydı yok</span>` : ds >= 7 ? `<span style="color:var(--warn)">${ds} gündür dokunmadın</span>` : `<span class="muted">${ds === 0 ? "Bugün çalıştın" : ds + " gün önce"}</span>`}</div>
+      ${p.weeklyMin ? `<div class="daybar" style="margin-top:6px"><div class="on" style="flex:${Math.min(wm, p.weeklyMin)}"></div><div style="flex:${Math.max(0, p.weeklyMin - wm)}"></div></div>` : ""}` : ""}
+  </button>`;
+}
+function planProjects() {
+  const P = projEnsure();
+  const act = P.list.filter((p) => p.status === "aktif"), rest = P.list.filter((p) => p.status !== "aktif");
+  const preset = !P.list.length && !P.presetDone && /r[ıi]dvan/i.test(S.profile.name || "");
+  const wishes = P.wishes.filter((w) => !w.done), doneW = P.wishes.filter((w) => w.done);
+  return `
+  ${preset ? `<div class="card mt accent"><div class="label" style="color:var(--acc)">Hızlı başlangıç</div><b class="px-font" style="font-size:16px">Projelerini ekleyeyim mi?</b>
+    <p class="small muted" style="margin:6px 0 10px">Çiğdem EP (2 parça bitti, 1 kayıtta, 1 beat aşamasında, 1 kararsız), KOBİ ve Sınav takip uygulaması. Parça adlarını sonra değiştirirsin.</p>
+    <div class="row"><button class="btn sm grow" data-a="proj-preset">Ekle</button><button class="btn sm ghost grow" data-a="proj-preset-no">Boş başla</button></div></div>` : ""}
+  <div class="section-title"><h2>Projeler</h2><button class="btn sm ghost" data-a="proj-new">＋ Proje</button></div>
+  ${act.length ? act.map(projCard).join("") : preset ? "" : `<div class="card empty"><div class="e">🚀</div>Müzik, yazılım, topluluk ya da başka bir iş: istediğin projeyi ekle.<br><button class="btn sm mt" data-a="proj-new">＋ Proje ekle</button></div>`}
+  ${rest.length ? `<details class="mt2"><summary class="small muted" style="font-weight:700">Beklemede / tamamlanan (${rest.length})</summary>${rest.map(projCard).join("")}</details>` : ""}
+  <div class="section-title"><h2>Yapmak istediklerim</h2><button class="btn sm ghost" data-a="wish-new">＋ Ekle</button></div>
+  ${wishes.length ? wishes.map((w) => `<div class="quest" data-a="wish-done" data-id="${w.id}"><div class="ic">✨</div><div class="grow"><div class="t">${esc(w.title)}</div><div class="meta"><span class="xp-tag">Yapınca +20 XP</span></div></div>
+    <button class="btn sm ghost" data-a="wish-del" data-id="${w.id}" aria-label="Sil" style="padding:4px 10px">✕</button><div class="check"></div></div>`).join("")
+    : `<div class="card small muted">Ahşap boyama, 2. el pazarı gibi "bir gün yapacağım" dediklerin burada durur. Yaptığında işaretle.</div>`}
+  ${doneW.length ? `<p class="tiny muted mt">Yaptıkların: ${doneW.map((w) => esc(w.title)).join(", ")}</p>` : ""}
+  <div style="height:8px"></div>`;
+}
+function projView() {
+  const p = projById(F.pid); if (!p) return "";
+  const T = PTYPES[p.type], k = dkey(), pr = progress(p), wm = weekMin(p, k);
+  const L = lastStage(p);
+  const items = [...p.items].sort((a, b) => (a.stage >= L) - (b.stage >= L) || b.stage - a.stage);
+  const tasks = S.tasks.filter((t) => !t.deletedAt && t.project === p.id);
+  return `<div class="row between"><div class="row" style="gap:10px"><div style="font-size:30px">${p.icon}</div><div><div class="label">${T.label}</div><h2 style="margin-top:2px">${esc(p.name)}</h2></div></div>
+    <div class="row" style="gap:6px"><button class="icon-btn" data-a="proj-edit" aria-label="Düzenle">✎</button><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div></div>
+  ${p.goal ? `<p class="small muted" style="margin:6px 0 0">🎯 ${esc(p.goal)}${p.deadline ? ` · ${fmtDate(p.deadline)}` : ""}</p>` : p.deadline ? `<p class="small muted">Son tarih: ${fmtDate(p.deadline)}</p>` : ""}
+  <div class="card mt"><div class="row between"><span class="label">Bu hafta</span><span class="small"><b>${hText(wm)}</b>${p.weeklyMin ? ` / ${hText(p.weeklyMin)}` : ""} · toplam ${hText(totalMin(p))}</span></div>
+    ${p.weeklyMin ? `<div class="progress-mini mt"><div style="width:${Math.min(100, Math.round((wm / p.weeklyMin) * 100))}%"></div></div>` : ""}
+    <div class="row mt"><button class="btn sm grow" data-a="proj-log">✍️ Çalıştım</button><button class="btn sm cyan grow" data-a="proj-focus">🧠 Odak başlat</button></div></div>
+  <div class="section-title"><h2>${T.items}</h2><span class="small muted">${p.items.length ? `%${pr}` : ""}</span></div>
+  ${items.map((it) => {
+    const done = it.stage >= L;
+    return `<div class="quest ${done ? "done" : ""}" data-a="item-edit" data-id="${it.id}"><div class="bar" style="background:${done ? "var(--ok)" : "var(--acc)"}"></div>
+      <div class="grow"><div class="t">${esc(it.title)}</div><div class="meta"><span class="pill">${T.stages[Math.min(it.stage, L)]}</span>${it.due ? `<span>📅 ${fmtShort(it.due)}</span>` : ""}${it.note ? `<span>${esc(it.note.slice(0, 40))}</span>` : ""}</div>
+      <div class="stagebar">${T.stages.map((_, i) => `<i class="${i <= it.stage ? "on" : ""}"></i>`).join("")}</div></div>
+      ${done ? `<div class="check">✓</div>` : `<button class="btn sm ghost" data-a="item-next" data-id="${it.id}" style="white-space:nowrap">${T.stages[it.stage + 1]} →</button>`}</div>`;
+  }).join("")}
+  <button class="btn ghost block mt" data-a="item-new">＋ ${T.item} ekle</button>
+  <div class="section-title"><h2>Düzenli görevler</h2><button class="btn sm ghost" data-a="proj-task">＋ Görev</button></div>
+  ${tasks.length ? tasks.map((t) => `<div class="quest" data-a="edit-task" data-id="${t.id}"><div class="ic">${t.icon}</div><div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span>${schedText(t)}</span>${t.time ? `<span>⏰ ${t.time}</span>` : ""}</div></div><span class="muted">›</span></div>`).join("")
+    : `<p class="small muted">${p.type === "topluluk" ? "Haftalık toplantı, sabit sorumluluk gibi tekrar eden işleri buraya ekle; Bugün listende görünür." : "Örn. her Salı-Perşembe 1 saat bu projeye. Bugün listende görünür."}</p>`}
+  ${p.log.length ? `<div class="section-title"><h2>Son çalışmalar</h2></div><div class="card"><ul class="list-plain">${[...p.log].reverse().slice(0, 6).map((l) => `<li class="row between small"><span>${fmtDate(l.date).split(" ").slice(0, 2).join(" ")}${l.note ? ` · <span class="muted">${esc(l.note)}</span>` : ""}</span><b>${hText(l.min)}</b></li>`).join("")}</ul></div>` : ""}
+  <div style="height:16px"></div>`;
+}
+function projForm() {
+  const isEdit = !!F.id;
+  return `<div class="row between"><h2>${isEdit ? "Projeyi düzenle" : "Yeni proje"}</h2><button class="icon-btn" data-a="${isEdit ? "proj-back" : "close-sheet"}">✕</button></div>
+  <label class="f"><span>Proje adı</span>${inp("name", "text", "Örn: Çiğdem EP")}</label>
+  ${isEdit ? "" : `<label class="f"><span>Tür (aşamaları belirler)</span><div class="seg grid4">${Object.entries(PTYPES).map(([k, t]) => `<button data-a="ptype" data-v="${k}" class="${F.type === k ? "on" : ""}">${t.icon} ${t.label}</button>`).join("")}</div></label>
+    <p class="tiny muted" style="margin:-4px 0 8px">Aşamalar: ${PTYPES[F.type].stages.join(" → ")}</p>`}
+  <label class="f"><span>İkon</span>${iconGrid("icon", PICONS, F.icon)}</label>
+  <label class="f"><span>Hedef (isteğe bağlı)</span>${inp("goal", "text", "Örn: Mart'ta yayınlamak")}</label>
+  <label class="f"><span>Son tarih (isteğe bağlı)</span>${inp("deadline", "date")}</label>
+  <label class="f"><span>Haftalık hedef süre</span>${seg("weeklyMin", [["0", "Yok"], ["60", "1 sa"], ["120", "2 sa"], ["240", "4 sa"], ["360", "6 sa"], ["600", "10 sa"]], F.weeklyMin)}</label>
+  ${isEdit ? `<label class="f"><span>Durum</span>${seg("status", Object.entries(PSTATUS), F.status)}</label>` : ""}
+  <button class="btn block mt2" data-a="proj-save">${isEdit ? "Kaydet" : "Projeyi oluştur"}</button>
+  ${isEdit ? `<button class="btn danger block mt" data-a="proj-del">Projeyi sil</button>` : ""}<div style="height:12px"></div>`;
+}
+function itemForm() {
+  const p = projById(F.pid), T = PTYPES[p.type];
+  return `<div class="row between"><h2>${F.iid ? T.item : "Yeni " + T.item.toLowerCase()}</h2><button class="icon-btn" data-a="proj-back">✕</button></div>
+  <label class="f"><span>Ad</span>${inp("title", "text", p.type === "muzik" ? "Parça adı" : "")}</label>
+  <label class="f"><span>Aşama</span><div class="seg grid4">${T.stages.map((s, i) => `<button data-a="seg" data-k="stage" data-v="${i}" class="${+F.stage === i ? "on" : ""}">${s}</button>`).join("")}</div></label>
+  <label class="f"><span>Son tarih (isteğe bağlı)</span>${inp("due", "date")}</label>
+  <label class="f"><span>Not</span>${inp("note", "text", p.type === "muzik" ? "Örn: nakarat yeniden yazılacak" : "")}</label>
+  <button class="btn block mt2" data-a="item-save">Kaydet</button>
+  ${F.iid ? `<button class="btn danger block mt" data-a="item-del">Sil</button>` : ""}<div style="height:12px"></div>`;
+}
+function logForm() {
+  const p = projById(F.pid);
+  return `<div class="row between"><h2>✍️ ${esc(p.name)}</h2><button class="icon-btn" data-a="proj-back">✕</button></div>
+  <label class="f"><span>Ne kadar çalıştın?</span>${seg("min", [["15", "15 dk"], ["30", "30 dk"], ["45", "45 dk"], ["60", "1 sa"], ["90", "1,5 sa"], ["120", "2 sa"], ["180", "3 sa"]], F.min)}</label>
+  <label class="f"><span>Ne yaptın? (isteğe bağlı)</span>${inp("note", "text", "Örn: Parça 3 vokal kaydı")}</label>
+  <label class="f"><span>Gün</span>${seg("day", [[dkey(), "Bugün"], [addDaysK(dkey(), -1), "Dün"]], F.day)}</label>
+  <div class="center mt"><span class="xp-tag">+${workXp(+F.min)} XP</span></div>
+  <button class="btn block mt2" data-a="log-save">Kaydet</button><div style="height:12px"></div>`;
+}
+function stageXp(p, it, steps) {
+  let xp = steps * 10;
+  const done = it.stage >= lastStage(p);
+  if (done) xp += 25;
+  addStat("zanaat", xp);
+  grant(xp, Math.ceil(xp / 2), done ? `${it.title} bitti ✓` : `${it.title}: ${PTYPES[p.type].stages[it.stage]}`);
+  if (done) confetti();
 }
 
 function renderFit() {
@@ -1614,7 +1728,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.5</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.6</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -1735,11 +1849,13 @@ const A = {
   "save-task": () => {
     if (!String(F.title || "").trim()) return toast("Görev adı yaz");
     if (F.type === "weekly" && !F.days.length) return toast("En az bir gün seç");
-    const data = { title: cap(F.title), icon: F.icon, cat: F.cat, diff: +F.diff, type: F.type, days: F.type === "weekly" ? F.days : [], date: F.type === "once" ? F.date || dkey() : null, time: F.time || "", goal: F.goal || null };
+    const data = { title: cap(F.title), icon: F.icon, cat: F.cat, diff: +F.diff, type: F.type, days: F.type === "weekly" ? F.days : [], date: F.type === "once" ? F.date || dkey() : null, time: F.time || "", goal: F.goal || null, project: F.project || null };
     if (F.type === "range") { data.from = F.from; data.to = F.to; data.examId = F.examId; }
     if (F.id) Object.assign(S.tasks.find((x) => x.id === F.id), data);
     else S.tasks.push({ id: uid(), createdAt: dkey(), ...data });
+    const back = F.backTo || (F.id && F.project);
     save(); closeSheet(); render(); toast(F.id ? "Kaydedildi" : "Görev eklendi 🗡️");
+    if (back && projById(back)) { F = { pid: back }; openSheet(projView, true); }
   },
   "del-task": () => {
     if (!confirm("Bu görev silinsin mi? Geçmiş kayıtların korunur.")) return;
@@ -1751,13 +1867,13 @@ const A = {
   /* odak */
   "focus-open": () => {
     F = { min: "25" };
-    openSheet(() => `<h2>🧠 Odak modu</h2><p class="small muted">Telefonu bırak, tek işe odaklan. Bitince XP kazanırsın. Süre boyunca uygulamayı kapatabilirsin; sayaç devam eder.</p>
+    openSheet(() => `<h2>🧠 Odak modu</h2>${F.project && projById(F.project) ? `<div class="chip" style="margin:4px 0 8px">${projById(F.project).icon} ${esc(projById(F.project).name)}</div>` : ""}<p class="small muted">Telefonu bırak, tek işe odaklan. Bitince XP kazanırsın. Süre boyunca uygulamayı kapatabilirsin; sayaç devam eder.</p>
       <label class="f"><span>Süre</span>${seg("min", [["15", "15 dk"], ["25", "25 dk"], ["45", "45 dk"], ["60", "60 dk"]], F.min)}</label>
       <div class="center mt2"><div class="timer-big">${pad(F.min)}:00</div><div class="xp-tag">+${focusXp(+F.min)} XP</div></div>
       <button class="btn block cyan mt2" data-a="focus-start">Başlat</button>`);
   },
   "focus-start": () => {
-    S.focus = { min: +F.min, endAt: Date.now() + F.min * 60000 };
+    S.focus = { min: +F.min, endAt: Date.now() + F.min * 60000, project: F.project || null };
     save(); closeSheet(); render();
     if (pushReady()) fn("schedule", { at: new Date(S.focus.endAt).toISOString(), tag: "focus", title: "🧠 Odak süresi bitti!", body: `+${focusXp(S.focus.min)} XP seni bekliyor. Uygulamaya girip al.` }).catch(() => {});
   },
@@ -1768,6 +1884,8 @@ const A = {
   },
   "focus-claim": () => {
     const m = S.focus.min;
+    const fp = S.focus.project && projById(S.focus.project);
+    if (fp) { fp.log.push({ date: dkey(), min: m, note: "Odak oturumu" }); addStat("zanaat", Math.round(focusXp(m) / 2)); }
     S.focus = null;
     S.stats.focusSessions++;
     S.stats.focusMin += m;
@@ -2181,6 +2299,74 @@ const A = {
     }
   },
   ptab: (el) => { UI.planTab = el.dataset.v; render(); },
+  "proj-preset": () => { const P = projEnsure(); P.list.push(...presetRidvan()); P.presetDone = true; save(); render(); toast("Projelerin eklendi. Parça adlarını açıp düzenleyebilirsin"); },
+  "proj-preset-no": () => { projEnsure().presetDone = true; save(); render(); },
+  "proj-new": () => { F = { name: "", type: "genel", icon: PTYPES.genel.icon, goal: "", deadline: "", weeklyMin: "120" }; openSheet(projForm); },
+  ptype: (el) => { const t = el.dataset.v; if (!F.icon || F.icon === PTYPES[F.type].icon) F.icon = PTYPES[t].icon; F.type = t; rerenderSheet(); },
+  "proj-open": (el) => { F = { pid: el.dataset.id }; openSheet(projView, true); },
+  "proj-back": () => { F = { pid: F.pid }; openSheet(projView, true); },
+  "proj-edit": () => { const p = projById(F.pid); F = { ...p, pid: p.id, weeklyMin: String(p.weeklyMin || 0) }; openSheet(projForm); },
+  "proj-save": () => {
+    const name = cap((F.name || "").trim());
+    if (!name) return toast("Proje adını yaz");
+    const P = projEnsure();
+    if (F.id) {
+      const p = projById(F.id);
+      const wasDone = p.status === "bitti";
+      Object.assign(p, { name, icon: F.icon, goal: (F.goal || "").trim(), deadline: F.deadline || "", weeklyMin: +F.weeklyMin || 0, status: F.status });
+      save();
+      if (!wasDone && p.status === "bitti") { addStat("zanaat", 100); grant(100, 50, `${p.name} tamamlandı 🏁`); confetti(); }
+      F = { pid: p.id }; openSheet(projView, true); render();
+    } else {
+      const p = newProject({ ...F, name, goal: (F.goal || "").trim() });
+      P.list.push(p); save(); render();
+      F = { pid: p.id }; openSheet(projView, true);
+    }
+  },
+  "proj-del": () => {
+    if (!confirm("Proje ve içindeki her şey silinsin mi? Bağlı düzenli görevler de kaldırılır.")) return;
+    const id = F.id;
+    S.projects.list = S.projects.list.filter((p) => p.id !== id);
+    S.tasks.forEach((t) => { if (t.project === id) t.deletedAt = Date.now(); });
+    closeSheet(); save(); render();
+  },
+  "item-new": () => { F = { pid: F.pid, title: "", stage: "0", due: "", note: "" }; openSheet(itemForm); },
+  "item-edit": (el) => { const it = projById(F.pid).items.find((x) => x.id === el.dataset.id); F = { pid: F.pid, iid: it.id, title: it.title, stage: String(it.stage), due: it.due, note: it.note }; openSheet(itemForm); },
+  "item-save": () => {
+    const p = projById(F.pid), title = cap((F.title || "").trim());
+    if (!title) return toast("Bir ad yaz");
+    let it = p.items.find((x) => x.id === F.iid);
+    const before = it ? it.stage : -1, stage = +F.stage;
+    if (it) Object.assign(it, { title, stage, due: F.due || "", note: (F.note || "").trim() });
+    else { it = newItem(title, stage, { due: F.due || "", note: (F.note || "").trim() }); p.items.push(it); }
+    const pid = F.pid;
+    if (it && before >= 0 && stage > before) stageXp(p, it, stage - before); else save();
+    F = { pid }; openSheet(projView, true); render();
+  },
+  "item-del": () => { const p = projById(F.pid); p.items = p.items.filter((x) => x.id !== F.iid); save(); F = { pid: F.pid }; openSheet(projView, true); render(); },
+  "item-next": (el) => {
+    const p = projById(F.pid), it = p.items.find((x) => x.id === el.dataset.id);
+    if (it.stage >= lastStage(p)) return;
+    it.stage++; stageXp(p, it, 1); rerenderSheet(); render();
+  },
+  "proj-log": () => { F = { pid: F.pid, min: "60", note: "", day: dkey() }; openSheet(logForm); },
+  "log-save": () => {
+    const p = projById(F.pid), min = +F.min;
+    p.log.push({ date: F.day || dkey(), min, note: (F.note || "").trim() });
+    const xp = workXp(min); addStat("zanaat", xp); grant(xp, Math.ceil(xp / 2), p.name);
+    const pid = F.pid; F = { pid }; openSheet(projView, true); render();
+  },
+  "proj-focus": () => { const pid = F.pid; A["focus-open"](); F.project = pid; F.min = "45"; rerenderSheet(); },
+  "proj-task": () => {
+    const p = projById(F.pid);
+    F = { title: p.type === "topluluk" ? `${p.name}: ` : `${p.name} üzerinde çalış`, icon: p.icon, cat: p.type === "topluluk" ? "takim" : "proje", diff: "2", type: "weekly", days: [], date: dkey(), time: "", project: p.id, backTo: p.id };
+    openSheet(taskForm);
+  },
+  "wish-new": () => { F = { title: "" }; openSheet(() => `<div class="row between"><h2>✨ Yapmak istediğim</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+    <label class="f"><span>Ne?</span>${inp("title", "text", "Örn: Ahşap boyama")}</label><button class="btn block mt2" data-a="wish-save">Ekle</button><div style="height:12px"></div>`); },
+  "wish-save": () => { const t = cap((F.title || "").trim()); if (!t) return toast("Bir şey yaz"); projEnsure().wishes.push({ id: uid(), title: t, done: 0 }); closeSheet(); save(); render(); },
+  "wish-done": (el) => { const w = S.projects.wishes.find((x) => x.id === el.dataset.id); w.done = Date.now(); addStat("ruh", 20); grant(20, 10, "Keyif ✨"); confetti(); render(); },
+  "wish-del": (el) => { if (!confirm("Listeden silinsin mi?")) return; S.projects.wishes = S.projects.wishes.filter((x) => x.id !== el.dataset.id); save(); render(); },
   wk: (el) => { UI.weekStart = addDaysK(UI.weekStart, +el.dataset.v); UI.planDay = UI.weekStart; render(); },
   pday: (el) => { UI.planDay = el.dataset.k; UI.weekStart = addDaysK(el.dataset.k, -wday(el.dataset.k)); render(); },
   att: (el) => {
