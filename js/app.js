@@ -328,8 +328,7 @@ function afterChange() {
 }
 
 /* ---------------- Görev işlemleri ---------------- */
-function toggleTask(id) {
-  const k = dkey();
+function toggleTask(id, k = dkey()) {
   const t = S.tasks.find((x) => x.id === id);
   if (!t) return;
   S.completions[k] ||= {};
@@ -344,10 +343,19 @@ function toggleTask(id) {
     addStat(CAT_STAT[t.cat] || "duzen", -xp);
     S.stats.tasksDone = Math.max(0, S.stats.tasksDone - 1);
     if (t.type === "once") t.doneAt = null;
+    const ds0 = dayStat(k);
+    if (S.stats.perfectDates[k] && ds0.d < ds0.s) {
+      delete S.stats.perfectDates[k];
+      S.stats.perfectDays = Math.max(0, S.stats.perfectDays - 1);
+      S.xp = Math.max(0, S.xp - 25); S.gold = Math.max(0, S.gold - 10);
+    }
+    hideUndo();
     save();
     render();
+    toast(`↩︎ Geri alındı · −${xp} XP`);
     return;
   }
+  if (k !== dkey()) return;
   const xp = taskXp(t).xp;
   const g = Math.ceil(xp / 2);
   addStat(CAT_STAT[t.cat] || "duzen", xp);
@@ -359,7 +367,18 @@ function toggleTask(id) {
   const ds = dayStat(k);
   if (ds.d === ds.s && ds.s > 0) confetti();
   render();
+  showUndo(t, k);
 }
+let undoTimer = null;
+function showUndo(t, k) {
+  hideUndo();
+  const el = document.createElement("div");
+  el.id = "undo-bar";
+  el.innerHTML = `<span class="grow">✓ ${esc(t.title)}</span><button data-a="undo-task" data-id="${t.id}" data-k="${k}" data-quick="1">Geri al</button>`;
+  document.body.appendChild(el);
+  undoTimer = setTimeout(hideUndo, 5000);
+}
+function hideUndo() { clearTimeout(undoTimer); document.getElementById("undo-bar")?.remove(); }
 
 /* ---------------- Toast, konfeti, level ---------------- */
 function toast(msg, cls = "") {
@@ -773,7 +792,7 @@ function agendaFor(k) {
   const tasks = k === dkey() ? todaysTasks(k) : S.tasks.filter((t) => !t.deletedAt && scheduledOn(t, k));
   for (const t of tasks) {
     const done = comp[t.id] !== undefined;
-    items.push({ t: t.time || "99:99", html: k === dkey() ? questHtml(t, comp[t.id]) : `<div class="quest ${done ? "done" : ""}"><div class="bar" style="background:${CATS[t.cat]?.color}"></div><div class="ic">${t.icon}</div><div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}</div></div>${done ? `<div class="check">✓</div>` : ""}</div>` });
+    items.push({ t: t.time || "99:99", html: k === dkey() ? questHtml(t, comp[t.id]) : `<div class="quest ${done ? "done" : ""}" ${done && k < dkey() ? `data-a="undo-task" data-id="${t.id}" data-k="${k}"` : ""}><div class="bar" style="background:${CATS[t.cat]?.color}"></div><div class="ic">${t.icon}</div><div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${done && k < dkey() ? `<span class="muted">dokun → geri al</span>` : ""}</div></div>${done ? `<div class="check">✓</div>` : ""}</div>` });
   }
   if (isTrainingDay(k) && S.fitness.program) {
     const p = S.fitness.program, s = sessionOn(k);
@@ -1933,7 +1952,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.7</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.8</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2502,6 +2521,12 @@ const A = {
       if ((await hashPin(F.pin)) === S.free.pinHash) { UI.freeUnlocked = true; closeSheet(); render(); }
       else { toast("Yanlış PIN"); F.pin = ""; rerenderSheet(); }
     }
+  },
+  "undo-task": (el) => {
+    const id = el.dataset.id, k = el.dataset.k, t = S.tasks.find((x) => x.id === id);
+    if (!t || S.completions[k]?.[id] === undefined) return hideUndo();
+    if (!el.dataset.quick && !confirm(`"${t.title}" ${k === dkey() ? "bugün" : fmtDate(k).split(" ").slice(0, 2).join(" ")} için geri alınsın mı?\n−${S.completions[k][id]} XP`)) return;
+    toggleTask(id, k);
   },
   ptab: (el) => { UI.planTab = el.dataset.v; render(); },
   "proj-preset": () => { const P = projEnsure(); P.list.push(...presetRidvan()); P.presetDone = true; save(); render(); toast("Projelerin eklendi. Parça adlarını açıp düzenleyebilirsin"); },

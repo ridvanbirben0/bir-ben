@@ -370,3 +370,10 @@ button, a, [data-a] { touch-action: manipulation; }
 .stagebar i{flex:1;height:4px;background:var(--line)}
 .stagebar i.on{background:var(--acc)}
 .quest.done .stagebar i.on{background:var(--ok)}
+
+/* geri al çubuğu */
+#undo-bar{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);z-index:85;display:flex;align-items:center;gap:10px;
+  padding:10px 12px;background:var(--surf2);border:2px solid var(--line2);box-shadow:var(--shadow);font-size:14px;animation:undoIn .18s ease-out}
+#undo-bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#undo-bar button{flex:none;font-family:var(--px);font-weight:700;color:var(--acc);background:none;border:2px solid var(--acc);padding:6px 12px}
+@keyframes undoIn{from{transform:translateY(12px);opacity:0}}
