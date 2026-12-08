@@ -450,7 +450,7 @@ function rerenderSheet() {
 function closeSheet() { $("#sheet-root").innerHTML = ""; sheetFn = null; F = {}; }
 
 /* ---------------- Ortak parçalar ---------------- */
-const seg = (k, opts, cur) => `<div class="seg">${opts.map(([v, l]) => `<button data-a="seg" data-k="${k}" data-v="${v}" class="${String(cur) === String(v) ? "on" : ""}">${l}</button>`).join("")}</div>`;
+const seg = (k, opts, cur, cls = "") => `<div class="seg ${cls}">${opts.map(([v, l]) => `<button data-a="seg" data-k="${k}" data-v="${v}" class="${String(cur) === String(v) ? "on" : ""}">${l}</button>`).join("")}</div>`;
 const daysSeg = (k, arr) => `<div class="seg days">${DAYS.map((d, i) => `<button data-a="dayt" data-k="${k}" data-v="${i}" class="${(arr || []).includes(i) ? "on" : ""}">${d}</button>`).join("")}</div>`;
 const iconGrid = (k, list, cur) => `<div class="pick-grid">${list.map((e) => `<button data-a="seg" data-k="${k}" data-v="${e}" class="${cur === e ? "on" : ""}">${e}</button>`).join("")}</div>`;
 const inp = (k, type = "text", ph = "", extra = "") => `<input type="${type}" data-in="${k}" value="${esc(F[k] ?? "")}" placeholder="${esc(ph)}" ${type === "number" ? 'inputmode="decimal"' : ""} ${extra}>`;
@@ -1203,7 +1203,7 @@ function renderTasks() {
   UI.planTab ||= "hafta";
   const tabs = [["hafta", "Hafta"], ["gorev", "Görevler"], ["okul", "Okul"], ["proje", "Projeler"]];
   return `<div class="topbar"><h1>Plan</h1><button class="icon-btn" data-a="add-task" aria-label="Görev ekle">＋</button></div>
-    <div class="seg">${tabs.map(([k, l]) => `<button data-a="ptab" data-v="${k}" class="${UI.planTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="seg tabs">${tabs.map(([k, l]) => `<button data-a="ptab" data-v="${k}" class="${UI.planTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
     ${UI.planTab === "hafta" ? planWeek() : UI.planTab === "okul" ? planSchool() : UI.planTab === "proje" ? planProjects() : planTasks()}`;
 }
 function planTasks() {
@@ -1229,11 +1229,11 @@ const schedText = (t) => t.type === "daily" ? "Her gün" : t.type === "weekly" ?
 
 function taskForm() {
   const isEdit = !!F.id;
-  return `<h2>${isEdit ? "Görevi düzenle" : "Yeni görev"}</h2>
+  return `<div class="row between"><h2>${isEdit ? "Görevi düzenle" : "Yeni görev"}</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
   <label class="f"><span>Görev</span>${inp("title", "text", "Örn: 30 dk İngilizce")}</label>
   <label class="f"><span>İkon</span>${iconGrid("icon", ICONS, F.icon)}</label>
   <label class="f"><span>Kategori</span><div class="seg grid4">${Object.entries(CATS).map(([k, c]) => `<button data-a="seg" data-k="cat" data-v="${k}" class="${F.cat === k ? "on" : ""}">${c.icon} ${c.label}</button>`).join("")}</div></label>
-  ${S.me?.goals?.length ? `<label class="f"><span>Bir hedefine hizmet ediyor mu? (×1.25 XP)</span>${seg("goal", [["", "Hayır"], ...S.me.goals.map((g) => [g.id, g.title.length > 18 ? g.title.slice(0, 17) + "…" : g.title])], F.goal || "")}</label>` : ""}
+  ${S.me?.goals?.length ? `<label class="f"><span>Bir hedefine hizmet ediyor mu? (×1.25 XP)</span>${seg("goal", [["", "Hayır"], ...S.me.goals.map((g) => [g.id, g.title.length > 30 ? g.title.slice(0, 29) + "…" : g.title])], F.goal || "")}</label>` : ""}
   <label class="f"><span>Zorluk</span>${seg("diff", Object.entries(DIFFS).map(([k, d]) => [k, `${d.label} · ${d.xp}`]), F.diff)}</label>
   ${F.type === "range" ? `<div class="note mt">Sınav hazırlık görevi: ${fmtShort(F.from)} – ${fmtShort(F.to)} arası her gün. Tarihleri sınavdan değiştirebilirsin.</div>` : `<label class="f"><span>Tekrar</span>${seg("type", [["daily", "Her gün"], ["weekly", "Belirli günler"], ["once", "Tek sefer"]], F.type)}</label>`}
   ${F.type === "weekly" ? `<label class="f"><span>Günler</span>${daysSeg("days", F.days)}</label>` : ""}
@@ -1698,7 +1698,7 @@ function vehicleBlock(v, k) {
 function vehForm() {
   return `<div class="row between"><h2>${F.id ? "Aracı düzenle" : "Araç ekle"}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
   <label class="f"><span>Ad / model</span>${inp("name", "text", "Örn: Motorum")}</label>
-  ${F.id ? "" : `<label class="f"><span>Tür</span>${seg("type", Object.entries(VTYPES), F.type)}</label>${F.type === "motor" ? `<p class="tiny muted" style="margin:-4px 0 8px">Motosiklet için zincir, yağ, filtre, lastik, buji ve fren bakımlarını ortalama aralıklarla ekleyeceğim. Kullanım kılavuzundaki değerlere göre düzenleyebilirsin.</p>` : ""}`}
+  ${F.id ? "" : `<label class="f"><span>Tür</span>${seg("type", Object.entries(VTYPES), F.type, "grid4")}</label>${F.type === "motor" ? `<p class="tiny muted" style="margin:-4px 0 8px">Motosiklet için zincir, yağ, filtre, lastik, buji ve fren bakımlarını ortalama aralıklarla ekleyeceğim. Kullanım kılavuzundaki değerlere göre düzenleyebilirsin.</p>` : ""}`}
   <label class="f"><span>Şu anki km</span>${inp("km", "number", "Örn: 18500")}</label>
   <button class="btn block mt2" data-a="veh-save">Kaydet</button>
   ${F.id ? `<button class="btn danger block mt" data-a="veh-del">Aracı sil</button>` : ""}<div style="height:12px"></div>`;
@@ -1756,7 +1756,7 @@ function renderFit() {
   UI.fitTab ||= "spor";
   const tabs = [["spor", "Spor"], ["uyku", "Uyku"], ["ilac", "İlaç"], ["ozgurluk", "Özgürlük"]];
   return `<div class="topbar"><h1>Gelişim</h1>${UI.fitTab === "spor" && S.fitness.program ? `<span class="chip">${GOALS[S.fitness.program.goal].emoji} ${GOALS[S.fitness.program.goal].label}</span>` : ""}</div>
-    <div class="seg">${tabs.map(([k, l]) => `<button data-a="ftab" data-v="${k}" class="${UI.fitTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="seg tabs">${tabs.map(([k, l]) => `<button data-a="ftab" data-v="${k}" class="${UI.fitTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
     ${UI.fitTab === "ozgurluk" ? renderFreedom() : UI.fitTab === "uyku" ? renderSleep() : UI.fitTab === "ilac" ? renderMeds() : `<div class="mt">${fitSpor()}</div>`}`;
 }
 function fitSpor() {
@@ -2022,7 +2022,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.9</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.10</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -3120,6 +3120,26 @@ setTimeout(pullInbox, 2500);
 applyTheme(S.prefs);
 if (S._needPrep) { delete S._needPrep; syncPrepTasks(); save(); }
 rollover();
+// Kaydırılabilir seçim satırları: sağda solma efekti, seçili düğme görünür
+let segRaf = 0;
+function markSegs() {
+  segRaf = 0;
+  document.querySelectorAll(".seg:not(.days):not(.grid4):not(.tabs)").forEach((el) => {
+    if (el.classList.contains("wrap")) return;
+    const over = el.scrollWidth > el.clientWidth + 4;
+    // az seçenekli ama uzun yazılı satırlar kaymasın, iki sütuna sarılsın
+    if (over && el.children.length <= 4) { el.classList.add("wrap"); return; }
+    el.classList.toggle("scrolls", over);
+    if (over && !el.dataset.init) {
+      el.dataset.init = 1;
+      const on = el.querySelector("button.on");
+      if (on && on.offsetLeft + on.offsetWidth > el.clientWidth) el.scrollLeft = on.offsetLeft + on.offsetWidth - el.clientWidth + 44;
+      el.addEventListener("scroll", () => el.classList.toggle("end", el.scrollLeft + el.clientWidth >= el.scrollWidth - 6), { passive: true });
+    }
+    el.classList.toggle("end", over && el.scrollLeft + el.clientWidth >= el.scrollWidth - 6);
+  });
+}
+new MutationObserver(() => { if (!segRaf) segRaf = requestAnimationFrame(markSegs); }).observe(document.body, { childList: true, subtree: true });
 $("#tabbar").innerHTML = [
   ["today", "home", "Bugün"], ["tasks", "cal", "Plan"], null, ["fit", "dumb", "Gelişim"], ["me", "user", "Ben"],
 ].map((t) => t ? `<button data-tab="${t[0]}">${icon(t[1], "currentColor", 3)}<span>${t[2]}</span></button>`
