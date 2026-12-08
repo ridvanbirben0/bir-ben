@@ -142,6 +142,28 @@ function overdueChores(st: any, day: string) {
   return (st.chores || []).filter((c: any) => c.last && daysBetween(c.last, day) > c.every).map((c: any) => c.name);
 }
 
+/* ---------- cüzdan & garaj ---------- */
+// deno-lint-ignore no-explicit-any
+function billsToday(st: any, day: string) {
+  const w = st.wallet; if (!w?.fixed?.length) return [];
+  const mk = day.slice(0, 7), d = +day.slice(8, 10);
+  // deno-lint-ignore no-explicit-any
+  return w.fixed.filter((f: any) => f.day && f.day <= d && f.day >= d - 2 && !w.paid?.[mk]?.[f.id]).map((f: any) => f.name);
+}
+// deno-lint-ignore no-explicit-any
+function garageAlerts(st: any, day: string) {
+  const out: string[] = [];
+  for (const v of st.garage?.vehicles || []) {
+    for (const it of v.items || []) {
+      const rk = it.everyKm ? (v.km - it.lastKm) / it.everyKm : 0;
+      const rd = it.everyDays ? daysBetween(it.lastDate, day) / it.everyDays : 0;
+      if (Math.max(rk, rd) >= 1) out.push(it.name);
+    }
+    for (const d of v.docs || []) { const left = daysBetween(day, d.due); if (left <= 15 && left >= -30) out.push(`${d.name} (${left < 0 ? "geçti" : left + " gün"})`); }
+  }
+  return out;
+}
+
 /* ---------- ilaçlar ---------- */
 // deno-lint-ignore no-explicit-any
 function medDoses(st: any, day: string) {
@@ -225,6 +247,10 @@ async function tick() {
       if (ex) parts.push(ex.left === 0 ? `📝 Bugün ${ex.time} ${ex.name} ${KIND[ex.kind]}!` : `📝 ${ex.name} ${KIND[ex.kind]}: ${ex.left} gün.`);
       const late = overdueChores(st, t.day);
       if (late.length) parts.push(`🧺 Geciken: ${late.slice(0, 3).join(", ")}.`);
+      const bills = billsToday(st, t.day);
+      if (bills.length) parts.push(`🧾 Ödeme: ${bills.slice(0, 3).join(", ")}.`);
+      const gar = garageAlerts(st, t.day);
+      if (gar.length) parts.push(`🏍️ ${gar.slice(0, 2).join(", ")}.`);
       await sendTo(row.user_id, { title: `☀️ Günaydın${name}!`, body: parts.join(" "), tag: "morning" }, "morning");
     }
     if (cfg.eveningOn && inWin(cfg.evening) && info.total > 0 && await once(row.user_id, "evening", t.day)) {

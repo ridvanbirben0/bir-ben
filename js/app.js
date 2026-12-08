@@ -10,6 +10,8 @@ import { freshSchool, classesOn, absences, defaultAbsLimit, upcomingExams, examT
 import { freshFree, TRACKERS, trackerLabel, FEELINGS, PLACES, ALTERNATIVES, initFromProfile, cigTarget, cigStats, alcStats, socStats, shieldStats, triggerInsights, hashPin } from "./freedom.js";
 import { freshHealth, wakeTimesFrom, bedTimesFor, cyclesForGoal, finishSleep, sleepMin, sleepXp, sleepStats, dosesOn, medAdherence, applyEvents, hm, durText, FALL } from "./health.js";
 import { PTYPES, PICONS, PSTATUS, freshProjects, newItem, newProject, lastStage, progress, stageCounts, weekMin, totalMin, daysSinceWork, workXp, hText, presetRidvan } from "./projects.js";
+import { EXP_CATS, INC_CATS, freshWallet, monthKey, tl as money, num, monthSummary, billsDue, debtLeft, coolLeft, lastNDays } from "./wallet.js";
+import { DOC_PRESETS, VTYPES, freshGarage, newVehicle, newItem as newGItem, newDoc, itemState, docState, alerts, consumption, fmtKm } from "./garage.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -121,6 +123,8 @@ const fresh = () => ({
   free: null,
   health: null,
   projects: null,
+  wallet: null,
+  garage: null,
   me: null, meDraft: null, statXp: null, shields: 1, shieldDays: {}, penaltyDays: {}, chores: [],
   prefs: { theme: "auto", lat: DEFAULT_PLACE.lat, lon: DEFAULT_PLACE.lon, place: DEFAULT_PLACE.place },
   avatar: { ...DEFAULT_AVATAR },
@@ -159,6 +163,8 @@ function normalize(raw) {
     o.statXp.odak += Math.round((o.stats?.focusMin || 0) * 0.6);
   }
   o.notify.ig = Object.assign(fresh().notify.ig, o.notify.ig);
+  if (o.wallet) o.wallet = Object.assign(freshWallet(), o.wallet);
+  if (o.garage) o.garage = Object.assign(freshGarage(), o.garage);
   if (o.projects) o.projects = Object.assign(freshProjects(), o.projects);
   if (o.health) { const fh = freshHealth(); o.health = Object.assign(fh, o.health); o.health.sleep = Object.assign(freshHealth().sleep, o.health.sleep); }
   return o;
@@ -464,9 +470,9 @@ function render() {
   const tb = $("#tabbar");
   if (!S.onboarded) { tb.classList.add("hidden"); app.innerHTML = renderOnboarding(); return; }
   tb.classList.remove("hidden");
-  const tabOf = UI.tab === "rewards" ? "me" : UI.tab;
+  const tabOf = ["rewards", "wallet", "garage"].includes(UI.tab) ? "me" : UI.tab;
   tb.querySelectorAll("button[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabOf));
-  const map = { today: renderToday, tasks: renderTasks, fit: renderFit, rewards: renderRewards, me: renderMe };
+  const map = { today: renderToday, tasks: renderTasks, fit: renderFit, rewards: renderRewards, wallet: renderWallet, garage: renderGarage, me: renderMe };
   app.innerHTML = map[UI.tab]();
 }
 
@@ -1080,6 +1086,7 @@ function renderToday() {
   ${workoutCard}
   ${freeEnsure() && freeCheckinCard()}
   ${todaySchool()}
+  ${lifeAlertsCard()}
   <div class="section-title"><h2>Bugün</h2><span class="small muted"><b class="${doneCount === ds.s && ds.s ? "green" : ""}">${doneCount}</b>/${ds.s}</span></div>
   ${ds.s ? `<div class="daybar" style="margin:-4px 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}
   ${sorted.length ? sorted.map((t) => questHtml(t, comp[t.id])).join("") : `<div class="card empty"><div class="e">🗡️</div>Bugün için görev yok.<br><button class="btn sm mt" data-a="add-task">+ Görev ekle</button></div>`}
@@ -1461,6 +1468,202 @@ function stageXp(p, it, steps) {
   if (done) confetti();
 }
 
+/* ---------- Cüzdan ---------- */
+function walletEnsure() { if (!S.wallet) S.wallet = freshWallet(); return S.wallet; }
+const backBar = (title, extra = "") => `<div class="topbar"><button class="icon-btn" data-a="go-me" aria-label="Geri">‹</button><h1 class="grow" style="margin-left:6px">${title}</h1>${extra}</div>`;
+const moneyInp = (k, ph = "0") => `<input type="text" inputmode="decimal" data-in="${k}" value="${esc(F[k] ?? "")}" placeholder="${ph}">`;
+function walletLogXp() {
+  const w = S.wallet, k = dkey();
+  if (w.logXp[k]) return false;
+  w.logXp[k] = 5; addStat("duzen", 5); grant(5, 2, "Kayıt tuttun");
+  return true;
+}
+function renderWallet() {
+  const w = walletEnsure(), k = dkey(), m = monthSummary(w, k);
+  const setup = !w.income.length && !w.fixed.length;
+  const days7 = lastNDays(w, k, 7), max7 = Math.max(1, ...days7.map((d) => d.v));
+  const cats = Object.entries(m.byCat).sort((a, b) => b[1] - a[1]);
+  const mk = monthKey(k);
+  const cig = S.free?.on?.sigara ? cigStats(S.free, k) : null;
+  const wishes = w.wishes.filter((x) => !x.done);
+  const MONTH = MONTHS[+k.slice(5, 7) - 1];
+  return `${backBar("Cüzdan")}
+  ${setup ? `<div class="card accent"><div class="label" style="color:var(--acc)">Kurulum · 1 dk</div><b class="px-font" style="font-size:16px">Aylık düzenini gir</b>
+    <p class="small muted" style="margin:6px 0 10px">Önce her ay gelen paranı (harçlık, burs, iş), sonra her ay ödemek zorunda olduklarını (kira, fatura, abonelik) ekle. Kalan harcama bütçeni ben hesaplarım.</p>
+    <div class="row"><button class="btn sm grow" data-a="inc-new">＋ Gelir</button><button class="btn sm ghost grow" data-a="fix-new">＋ Zorunlu gider</button></div></div>` : ""}
+  <div class="card ${setup ? "mt" : ""}"><div class="label">${MONTH} · harcama bütçen</div>
+    <div class="row between" style="align-items:flex-end"><div class="px-font" style="font-size:30px;font-weight:700;color:${m.left < 0 ? "var(--warn)" : "var(--ink)"}">${money(m.left)}</div>
+      <div class="small muted right">kaldı · ${m.daysLeft} gün<br>günlük <b style="color:var(--ink)">${money(Math.max(0, m.perDay))}</b></div></div>
+    ${m.free > 0 ? `<div class="progress-mini mt"><div style="width:${Math.min(100, Math.round((m.spent / m.free) * 100))}%;${m.spent > m.free ? "background:var(--warn)" : ""}"></div></div>` : ""}
+    <ul class="list-plain mt small" style="margin-top:10px">
+      <li class="row between"><span>Gelir</span><b>${money(m.income)}</b></li>
+      <li class="row between"><span>Zorunlu giderler</span><span>−${money(m.fixedTotal)} <span class="muted">(${money(m.fixedPaid)} ödendi)</span></span></li>
+      ${m.debtMonthly ? `<li class="row between"><span>Borç taksitleri</span><span>−${money(m.debtMonthly)}</span></li>` : ""}
+      <li class="row between"><span>Harcadın</span><span>−${money(m.spent)}</span></li></ul>
+    <div class="row mt"><button class="btn sm grow" data-a="tx-new" data-v="gider">＋ Harcama</button><button class="btn sm ghost grow" data-a="tx-new" data-v="gelir">＋ Ek gelir</button></div></div>
+  ${cig && cig.saved >= 1 ? `<div class="card mt"><div class="row between"><span class="small">🚬 Sigarayı azaltarak biriktirdiğin</span><b class="px-font" style="font-size:18px;color:var(--ok)">${money(cig.saved)}</b></div><div class="tiny muted" style="margin-top:4px">Özgürlük girişlerinden hesaplanıyor. İstek listendeki bir şeye ayırabilirsin.</div></div>` : ""}
+  <div class="section-title"><h2>Son 7 gün</h2><span class="small muted">${money(days7.reduce((a, d) => a + d.v, 0))}</span></div>
+  <div class="card"><div class="sbars">${days7.map((d) => `<div class="sbar"><div class="tiny muted">${d.v ? Math.round(d.v) : "–"}</div><div class="col" style="height:70px"><div style="height:${Math.round((d.v / max7) * 100)}%;background:var(--acc)"></div></div><div class="tiny muted">${DAYS[(parseKey(d.k).getDay() + 6) % 7]}</div></div>`).join("")}</div>
+    ${cats.length ? `<div class="chips mt">${cats.map(([c, v]) => `<span class="chip">${EXP_CATS[c] || c} <b>${money(v)}</b></span>`).join("")}</div>` : ""}
+    ${w.tx.length ? `<button class="btn ghost sm block mt" data-a="tx-list">Tüm kayıtlar</button>` : ""}</div>
+  <div class="section-title"><h2>Zorunlu giderler</h2><button class="btn sm ghost" data-a="fix-new">＋</button></div>
+  ${w.fixed.length ? w.fixed.slice().sort((a, b) => (a.day || 99) - (b.day || 99)).map((f) => { const paid = w.paid[mk]?.[f.id]; return `<div class="quest ${paid ? "done" : ""}" data-a="fix-edit" data-id="${f.id}"><div class="ic">🧾</div>
+    <div class="grow"><div class="t">${esc(f.name)}</div><div class="meta"><span>${money(f.amount)}</span>${f.day ? `<span>her ayın ${f.day}'i</span>` : ""}${!paid && f.day && f.day - +k.slice(8, 10) <= 3 ? `<span class="${f.day < +k.slice(8, 10) ? "red" : ""}">${f.day < +k.slice(8, 10) ? "Gecikti" : f.day === +k.slice(8, 10) ? "Bugün" : "Yaklaşıyor"}</span>` : ""}</div></div>
+    <button class="btn sm ${paid ? "ghost" : ""}" data-a="fix-pay" data-id="${f.id}">${paid ? "Ödendi ✓" : "Öde"}</button></div>`; }).join("") : `<div class="card small muted">Kira, fatura, telefon, abonelik…</div>`}
+  <div class="section-title"><h2>Gelirler</h2><button class="btn sm ghost" data-a="inc-new">＋</button></div>
+  ${w.income.length ? `<div class="card"><ul class="list-plain">${w.income.map((i) => `<li class="row between small" data-a="inc-edit" data-id="${i.id}"><span><b>${esc(i.name)}</b><br><span class="muted">${INC_CATS[i.cat] || ""}${i.day ? ` · ayın ${i.day}'i` : ""}</span></span><b>${money(i.amount)}</b></li>`).join("")}</ul></div>` : `<div class="card small muted">Her ay düzenli gelen para.</div>`}
+  <div class="section-title"><h2>Borçlar</h2><button class="btn sm ghost" data-a="debt-new">＋</button></div>
+  ${w.debts.length ? w.debts.map((d) => { const L = debtLeft(d), pct = d.total ? Math.round((d.paid / d.total) * 100) : 0; return `<div class="card mt" data-a="debt-edit" data-id="${d.id}">
+    <div class="row between"><b>${esc(d.name)}</b><span class="small">${L ? `kalan <b>${money(L)}</b>` : `<span class="pill green">Bitti ✓</span>`}</span></div>
+    <div class="progress-mini mt"><div style="width:${pct}%;background:var(--ok)"></div></div>
+    <div class="row between tiny muted" style="margin-top:6px"><span>${money(d.paid)} / ${money(d.total)}${d.monthly ? ` · ayda ${money(d.monthly)}` : ""}${d.due ? ` · son ${fmtShort(d.due)}` : ""}</span>${L ? `<button class="btn sm" data-a="debt-pay" data-id="${d.id}">Ödeme yap</button>` : ""}</div></div>`; }).join("") : `<div class="card small muted">Kredi kartı, arkadaşa borç, taksit… Ödedikçe çubuk dolar.</div>`}
+  <div class="section-title"><h2>İhtiyaç / istek</h2><button class="btn sm ghost" data-a="wsh-new">＋</button></div>
+  ${wishes.length ? wishes.map((x) => { const cl = coolLeft(x, k); return `<div class="quest" data-a="wsh-edit" data-id="${x.id}"><div class="ic">${x.kind === "ihtiyac" ? "🧰" : "🛍️"}</div>
+    <div class="grow"><div class="t">${esc(x.title)}</div><div class="meta"><span>${x.price ? money(x.price) : "fiyat yok"}</span><span>${x.kind === "ihtiyac" ? "İhtiyaç" : "İstek"}</span>${x.kind === "istek" ? (cl ? `<span>⏳ ${cl} gün bekle</span>` : `<span class="green">Bekleme bitti</span>`) : ""}</div></div><span class="muted">›</span></div>`; }).join("")
+    : `<div class="card small muted">İsteklerde 30 gün kuralı: ekle, 30 gün sonra hâlâ istiyorsan al. Vazgeçersen İrade XP'si kazanırsın.</div>`}
+  <div style="height:12px"></div>`;
+}
+function txForm() {
+  const gelir = F.kind === "gelir";
+  return `<div class="row between"><h2>${gelir ? "Ek gelir" : "Harcama"}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <label class="f"><span>Tutar (₺)</span>${moneyInp("amount")}</label>
+  <label class="f"><span>${gelir ? "Kaynak" : "Kategori"}</span><div class="seg grid4">${Object.entries(gelir ? INC_CATS : EXP_CATS).map(([c, l]) => `<button data-a="seg" data-k="cat" data-v="${c}" class="${F.cat === c ? "on" : ""}">${l}</button>`).join("")}</div></label>
+  <label class="f"><span>Not (isteğe bağlı)</span>${inp("note", "text", gelir ? "" : "Örn: kantin")}</label>
+  <label class="f"><span>Gün</span>${seg("date", [[dkey(), "Bugün"], [addDaysK(dkey(), -1), "Dün"]], F.date)}</label>
+  <button class="btn block mt2" data-a="tx-save">Kaydet</button>
+  ${F.id ? `<button class="btn danger block mt" data-a="tx-del">Sil</button>` : ""}<div style="height:12px"></div>`;
+}
+function txListView() {
+  const w = S.wallet, list = [...w.tx].sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at).slice(0, 60);
+  return `<div class="row between"><h2>Kayıtlar</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <div class="card"><ul class="list-plain">${list.map((t) => `<li class="row between small" data-a="tx-edit" data-id="${t.id}"><span>${t.kind === "gelir" ? "💵" : t.kind === "borc" ? "🏦" : (EXP_CATS[t.cat] || "📦").split(" ")[0]} ${esc(t.note || (t.kind === "gelir" ? INC_CATS[t.cat] : t.kind === "borc" ? "Borç ödemesi" : (EXP_CATS[t.cat] || "").split(" ").slice(1).join(" ")))}<br><span class="muted">${fmtDate(t.date).split(" ").slice(0, 2).join(" ")}</span></span><b class="${t.kind === "gelir" ? "green" : ""}">${t.kind === "gelir" ? "+" : "−"}${money(t.amount)}</b></li>`).join("")}</ul></div><div style="height:12px"></div>`;
+}
+function recForm() {
+  const isInc = F.rec === "inc";
+  return `<div class="row between"><h2>${isInc ? "Düzenli gelir" : "Zorunlu gider"}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <label class="f"><span>Ad</span>${inp("name", "text", isInc ? "Örn: Harçlık" : "Örn: Telefon faturası")}</label>
+  <label class="f"><span>Aylık tutar (₺)</span>${moneyInp("amount")}</label>
+  ${isInc ? `<label class="f"><span>Tür</span>${seg("cat", Object.entries(INC_CATS), F.cat)}</label>` : ""}
+  <label class="f"><span>Ayın kaçında? (isteğe bağlı${isInc ? "" : ", hatırlatma için"})</span>${inp("day", "number", "1-31")}</label>
+  <button class="btn block mt2" data-a="rec-save">Kaydet</button>
+  ${F.id ? `<button class="btn danger block mt" data-a="rec-del">Sil</button>` : ""}<div style="height:12px"></div>`;
+}
+function debtForm() {
+  return `<div class="row between"><h2>Borç</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <label class="f"><span>Ne / kime?</span>${inp("name", "text", "Örn: Kredi kartı")}</label>
+  <div class="row"><label class="f grow"><span>Toplam (₺)</span>${moneyInp("total")}</label><label class="f grow"><span>Şu ana kadar ödenen</span>${moneyInp("paid")}</label></div>
+  <div class="row"><label class="f grow"><span>Aylık taksit (isteğe bağlı)</span>${moneyInp("monthly")}</label><label class="f grow"><span>Son tarih</span>${inp("due", "date")}</label></div>
+  <button class="btn block mt2" data-a="debt-save">Kaydet</button>
+  ${F.id ? `<button class="btn danger block mt" data-a="debt-del">Sil</button>` : ""}<div style="height:12px"></div>`;
+}
+function payForm() {
+  const d = S.wallet.debts.find((x) => x.id === F.id);
+  return `<div class="row between"><h2>Ödeme · ${esc(d.name)}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <p class="small muted">Kalan: <b>${money(debtLeft(d))}</b></p>
+  <label class="f"><span>Ödediğin tutar (₺)</span>${moneyInp("amount")}</label>
+  <button class="btn block mt2" data-a="pay-save">Kaydet</button><div style="height:12px"></div>`;
+}
+function wishForm() {
+  const x = F.id && S.wallet.wishes.find((y) => y.id === F.id), cl = x ? coolLeft(x, dkey()) : 0;
+  return `<div class="row between"><h2>${F.kind === "ihtiyac" ? "İhtiyaç" : "İstek"}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <label class="f"><span>Ne?</span>${inp("title", "text", "Örn: Kulaklık")}</label>
+  <label class="f"><span>Tahmini fiyat (₺)</span>${moneyInp("price")}</label>
+  <label class="f"><span>Tür</span>${seg("kind", [["ihtiyac", "🧰 İhtiyaç"], ["istek", "🛍️ İstek"]], F.kind)}</label>
+  ${F.kind === "istek" ? `<p class="tiny muted">30 gün kuralı: ani isteklerin çoğu bir ay içinde söner. Hâlâ istiyorsan sonra al.</p>` : ""}
+  <button class="btn block mt2" data-a="wsh-save">Kaydet</button>
+  ${x ? `<div class="row mt"><button class="btn sm grow ${cl ? "ghost" : "gold"}" data-a="wsh-buy">${cl ? `Aldım (${cl} gün erken)` : "Aldım 🛍️"}</button><button class="btn sm ghost grow" data-a="wsh-skip">Vazgeçtim 💪</button></div>
+    <button class="btn danger block mt" data-a="wsh-del">Sil</button>` : ""}<div style="height:12px"></div>`;
+}
+
+/* ---------- Garaj ---------- */
+function garageEnsure() { if (!S.garage) S.garage = freshGarage(); return S.garage; }
+const vById = (id) => S.garage.vehicles.find((v) => v.id === id);
+function renderGarage() {
+  const g = garageEnsure(), k = dkey();
+  if (!g.vehicles.length) return `${backBar("Garaj")}
+    <div class="card glow center" style="padding:24px 18px"><div style="font-size:40px">🏍️</div><b class="px-font" style="font-size:17px">Motorunu ekle</b>
+    <p class="small muted" style="margin:6px 0 12px">Kilometresini girersin; zincir, yağ, lastik gibi bakımları km ve tarihe göre takip ederim. Sigorta, muayene, MTV tarihlerini de hatırlatırım.</p>
+    <button class="btn" data-a="veh-new">＋ Araç ekle</button></div>`;
+  return `${backBar("Garaj", `<button class="icon-btn" data-a="veh-new" aria-label="Araç ekle">＋</button>`)}${g.vehicles.map((v) => vehicleBlock(v, k)).join("")}<div style="height:12px"></div>`;
+}
+function vehicleBlock(v, k) {
+  const items = v.items.map((it) => ({ it, s: itemState(v, it, k) })).sort((a, b) => b.s.r - a.s.r);
+  const cons = consumption(v);
+  const late = items.filter((x) => x.s.status === "late").length;
+  const pill = (st) => `<span class="pill ${st === "late" ? "red" : st === "soon" ? "" : "green"}" ${st === "soon" ? 'style="color:var(--warn)"' : ""}>${st === "late" ? "Vakti geçti" : st === "soon" ? "Yaklaşıyor" : "Tamam"}</span>`;
+  return `<div class="card"><div class="row between"><div><div class="label">${VTYPES[v.type]}</div><b class="px-font" style="font-size:18px">${esc(v.name)}</b></div><button class="icon-btn" data-a="veh-edit" data-id="${v.id}" aria-label="Düzenle">✎</button></div>
+    <div class="row between mt"><div><div class="px-font" style="font-size:26px;font-weight:700">${fmtKm(v.km)}</div><div class="tiny muted">${fmtDate(v.kmDate).split(" ").slice(0, 2).join(" ")} itibarıyla${cons ? ` · ${cons.toFixed(1)} l/100 km` : ""}</div></div>
+      <button class="btn sm" data-a="km-upd" data-id="${v.id}">KM güncelle</button></div>
+    <div class="row mt"><button class="btn sm ghost grow" data-a="fuel-new" data-id="${v.id}">⛽ Yakıt aldım</button><button class="btn sm ghost grow" data-a="vlog-new" data-id="${v.id}">🔧 Servis / not</button></div></div>
+  <div class="section-title"><h2>Bakım</h2><span class="small muted">${late ? `<span class="red">${late} gecikmiş</span>` : "hepsi yolunda"}</span></div>
+  ${items.map(({ it, s }) => `<div class="quest" data-a="mi-edit" data-v="${v.id}" data-id="${it.id}"><div class="bar" style="background:${s.status === "late" ? "var(--warn)" : s.status === "soon" ? "var(--gold)" : "var(--ok)"}"></div>
+    <div class="grow"><div class="t">${esc(it.name)}</div><div class="meta">${pill(s.status)}${s.kmLeft !== null ? `<span>${s.kmLeft >= 0 ? fmtKm(s.kmLeft) + " kaldı" : fmtKm(-s.kmLeft) + " geçti"}</span>` : ""}${s.dLeft !== null ? `<span>${s.dLeft >= 0 ? s.dLeft + " gün" : -s.dLeft + " gün geçti"}</span>` : ""}</div></div>
+    <button class="btn sm ${s.status === "ok" ? "ghost" : ""}" data-a="mi-done" data-v="${v.id}" data-id="${it.id}">Yaptım</button></div>`).join("")}
+  <button class="btn ghost block mt" data-a="mi-new" data-v="${v.id}">＋ Bakım kalemi</button>
+  <div class="section-title"><h2>Belgeler & tarihler</h2><button class="btn sm ghost" data-a="doc-new" data-v="${v.id}">＋</button></div>
+  ${v.docs.length ? v.docs.slice().sort((a, b) => a.due.localeCompare(b.due)).map((d) => { const s = docState(d, k); return `<div class="quest" data-a="doc-edit" data-v="${v.id}" data-id="${d.id}"><div class="ic">📄</div><div class="grow"><div class="t">${esc(d.name)}</div>
+    <div class="meta"><span>${fmtDate(d.due).split(" ").slice(0, 3).join(" ")}</span><span class="${s.status === "late" ? "red" : ""}" ${s.status === "soon" ? 'style="color:var(--warn)"' : ""}>${s.left < 0 ? -s.left + " gün geçti" : s.left === 0 ? "Bugün" : s.left + " gün"}</span></div></div><span class="muted">›</span></div>`; }).join("")
+    : `<div class="card small muted">Trafik sigortası, muayene, MTV… 15 gün kala sabah bildiriminde hatırlatırım.</div>`}
+  ${v.log.length || v.fuel.length ? `<div class="section-title"><h2>Geçmiş</h2></div><div class="card"><ul class="list-plain">${[...v.log.map((l) => ({ ...l, t: "log" })), ...v.fuel.map((f) => ({ ...f, t: "fuel" }))].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8)
+    .map((l) => `<li class="row between small"><span>${l.t === "fuel" ? `⛽ ${l.liters ? l.liters + " L" : "Yakıt"}` : `🔧 ${esc(l.note)}`}<br><span class="muted">${fmtDate(l.date).split(" ").slice(0, 2).join(" ")}${l.km ? " · " + fmtKm(l.km) : ""}</span></span><b>${l.cost ? money(l.cost) : ""}</b></li>`).join("")}</ul></div>` : ""}`;
+}
+function vehForm() {
+  return `<div class="row between"><h2>${F.id ? "Aracı düzenle" : "Araç ekle"}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <label class="f"><span>Ad / model</span>${inp("name", "text", "Örn: Motorum")}</label>
+  ${F.id ? "" : `<label class="f"><span>Tür</span>${seg("type", Object.entries(VTYPES), F.type)}</label>${F.type === "motor" ? `<p class="tiny muted" style="margin:-4px 0 8px">Motosiklet için zincir, yağ, filtre, lastik, buji ve fren bakımlarını ortalama aralıklarla ekleyeceğim. Kullanım kılavuzundaki değerlere göre düzenleyebilirsin.</p>` : ""}`}
+  <label class="f"><span>Şu anki km</span>${inp("km", "number", "Örn: 18500")}</label>
+  <button class="btn block mt2" data-a="veh-save">Kaydet</button>
+  ${F.id ? `<button class="btn danger block mt" data-a="veh-del">Aracı sil</button>` : ""}<div style="height:12px"></div>`;
+}
+function kmForm() {
+  const v = vById(F.vid);
+  return `<div class="row between"><h2>KM güncelle</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <p class="small muted">Son kayıt: ${fmtKm(v.km)}</p><label class="f"><span>Göstergedeki km</span>${inp("km", "number")}</label>
+  <button class="btn block mt2" data-a="km-save">Kaydet</button><div style="height:12px"></div>`;
+}
+function fuelForm() {
+  const v = vById(F.vid);
+  return `<div class="row between"><h2>⛽ Yakıt</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <label class="f"><span>Göstergedeki km</span>${inp("km", "number", String(v.km))}</label>
+  <div class="row"><label class="f grow"><span>Litre</span>${moneyInp("liters", "0,0")}</label><label class="f grow"><span>Tutar (₺)</span>${moneyInp("cost")}</label></div>
+  <p class="tiny muted">Her seferinde depoyu fullersen tüketimi (l/100 km) hesaplarım. Tutar Cüzdan'a "Yakıt" harcaması olarak da düşer.</p>
+  <button class="btn block mt2" data-a="fuel-save">Kaydet</button><div style="height:12px"></div>`;
+}
+function vlogForm() {
+  return `<div class="row between"><h2>🔧 Servis / not</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <label class="f"><span>Ne yapıldı?</span>${inp("note", "text", "Örn: Ön lastik değişti")}</label>
+  <div class="row"><label class="f grow"><span>Km</span>${inp("km", "number")}</label><label class="f grow"><span>Tutar (₺, isteğe bağlı)</span>${moneyInp("cost")}</label></div>
+  <button class="btn block mt2" data-a="vlog-save">Kaydet</button><div style="height:12px"></div>`;
+}
+function miForm() {
+  return `<div class="row between"><h2>${F.id ? "Bakım kalemi" : "Yeni bakım kalemi"}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <label class="f"><span>Ad</span>${inp("name", "text", "Örn: Motor yağı")}</label>
+  <div class="row"><label class="f grow"><span>Her … km (0 = yok)</span>${inp("everyKm", "number")}</label><label class="f grow"><span>Her … gün (0 = yok)</span>${inp("everyDays", "number")}</label></div>
+  <div class="row"><label class="f grow"><span>En son yapıldığı km</span>${inp("lastKm", "number")}</label><label class="f grow"><span>En son tarih</span>${inp("lastDate", "date")}</label></div>
+  <button class="btn block mt2" data-a="mi-save">Kaydet</button>
+  ${F.id ? `<button class="btn danger block mt" data-a="mi-del">Sil</button>` : ""}<div style="height:12px"></div>`;
+}
+function miDoneForm() {
+  const v = vById(F.vid), it = v.items.find((x) => x.id === F.id);
+  return `<div class="row between"><h2>✓ ${esc(it.name)}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <div class="row"><label class="f grow"><span>Km</span>${inp("km", "number")}</label><label class="f grow"><span>Tutar (₺, isteğe bağlı)</span>${moneyInp("cost")}</label></div>
+  <button class="btn block mt2" data-a="mi-done-save">Kaydet (+10 XP)</button><div style="height:12px"></div>`;
+}
+function docForm() {
+  return `<div class="row between"><h2>${F.id ? "Belge" : "Yeni tarih"}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  ${F.id ? "" : `<div class="seg grid4">${DOC_PRESETS.map((d) => `<button data-a="seg" data-k="name" data-v="${d}" class="${F.name === d ? "on" : ""}">${d}</button>`).join("")}</div>`}
+  <label class="f"><span>Ad</span>${inp("name", "text", "Örn: Trafik sigortası")}</label>
+  <label class="f"><span>Bitiş / son tarih</span>${inp("due", "date")}</label>
+  <button class="btn block mt2" data-a="doc-save">Kaydet</button>
+  ${F.id ? `<button class="btn danger block mt" data-a="doc-del">Sil</button>` : ""}<div style="height:12px"></div>`;
+}
+function lifeAlertsCard() {
+  const k = dkey(), out = [];
+  if (S.wallet) for (const b of billsDue(S.wallet, k, 1)) out.push(`<li class="row between small" data-a="go-wallet"><span>🧾 ${esc(b.name)} · ${money(b.amount)}</span><span class="${b.left < 0 ? "red" : ""}">${b.left < 0 ? "gecikti" : b.left === 0 ? "bugün" : "yarın"}</span></li>`);
+  if (S.garage) for (const a of alerts(S.garage, k).slice(0, 3)) out.push(`<li class="row between small" data-a="go-garage"><span>${a.kind === "doc" ? "📄" : "🔧"} ${esc(a.name)}</span><span class="${a.s.status === "late" ? "red" : ""}">${a.kind === "doc" ? (a.s.left < 0 ? "süresi geçti" : a.s.left + " gün") : "vakti geçti"}</span></li>`);
+  return out.length ? `<div class="card mt"><div class="label">Hatırlatma</div><ul class="list-plain mt" style="margin-top:6px">${out.join("")}</ul></div>` : "";
+}
+
 function renderFit() {
   UI.fitTab ||= "spor";
   const tabs = [["spor", "Spor"], ["uyku", "Uyku"], ["ilac", "İlaç"], ["ozgurluk", "Özgürlük"]];
@@ -1700,6 +1903,8 @@ function renderMe() {
   ${S.me?.done ? `<button class="card row mt" data-a="card-open" style="width:100%;text-align:left;color:var(--ink)"><div class="grow"><div class="label">Sınıf</div><b class="px-font" style="font-size:18px;color:var(--acc)">${CLASSES[S.me.cls].name}</b>${S.me.weakness ? `<div class="tiny muted">Zayıf nokta: ${BLOCKERS[S.me.weakness]}</div>` : ""}</div><span class="muted px-font">Karakter kartı ›</span></button>`
     : `<button class="card row mt accent" data-a="persona-open" style="width:100%;text-align:left;color:var(--ink)"><div class="grow"><b class="px-font" style="font-size:16px">Karakter Oluşturma testi</b><div class="tiny muted">Sınıfını ve sana özel kuralları öğren</div></div><span class="muted px-font">›</span></button>`}
   <button class="card row mt" data-a="go-rewards" style="width:100%;text-align:left;color:var(--ink)"><span style="color:var(--acc)">${icon("gift", "currentColor", 3)}</span><div class="grow"><b class="px-font" style="font-size:16px">Ödüller</b><div class="tiny muted">${S.gold} altın · ${openRewards} ödül alınabilir</div></div><span class="muted px-font">›</span></button>
+  <button class="card row mt" data-a="go-wallet" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">💰</span><div class="grow"><b class="px-font" style="font-size:16px">Cüzdan</b><div class="tiny muted">${S.wallet && (S.wallet.income.length || S.wallet.fixed.length) ? `Bu ay kalan: ${money(monthSummary(S.wallet, dkey()).left)}` : "Gelir, gider, borç, istek listesi"}</div></div><span class="muted px-font">›</span></button>
+  <button class="card row mt" data-a="go-garage" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">🏍️</span><div class="grow"><b class="px-font" style="font-size:16px">Garaj</b><div class="tiny muted">${S.garage?.vehicles.length ? (alerts(S.garage, dkey()).length ? `${alerts(S.garage, dkey()).length} hatırlatma var` : `${esc(S.garage.vehicles[0].name)} · ${fmtKm(S.garage.vehicles[0].km)}`) : "Motor bakımı, sigorta, muayene"}</div></div><span class="muted px-font">›</span></button>
   <div class="section-title"><h2>Statlar</h2></div>
   <div class="card">${Object.entries(STATS).map(([k, st2]) => { const L = statLevel(S.statXp[k]); return `<div class="row" style="padding:5px 0"><span class="px-font" style="width:64px;font-size:13px">${st2.label}</span><span class="px-font" style="width:34px;font-size:13px;color:${st2.color}">${L.level}</span><div class="grow"><div class="xpblocks thin">${Array.from({ length: 10 }, (_, i) => `<i style="${i < Math.round(L.pct / 10) ? "background:" + st2.color : ""}"></i>`).join("")}</div></div></div>`; }).join("")}
     <p class="tiny muted" style="margin:8px 0 0">${Object.values(STATS).map((x) => `${x.label}: ${x.desc}`).join(" · ")}</p></div>
@@ -1728,7 +1933,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.6</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.7</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2506,6 +2711,155 @@ const A = {
   },
   "chore-del": () => { if (confirm("Silinsin mi?")) { S.chores = S.chores.filter((x) => x.id !== F.id); save(); closeSheet(); render(); } },
   "chore-adapt": (el) => { const c = S.chores.find((x) => x.id === el.dataset.id); c.every = +el.dataset.v; save(); render(); toast(`${c.name}: artık ${c.every} günde bir`); },
+  "go-me": () => { UI.tab = "me"; render(); scrollTo(0, 0); },
+  "go-wallet": () => { UI.tab = "wallet"; render(); scrollTo(0, 0); },
+  "go-garage": () => { UI.tab = "garage"; render(); scrollTo(0, 0); },
+  /* cüzdan */
+  "tx-new": (el) => { const gelir = el.dataset.v === "gelir"; F = { kind: gelir ? "gelir" : "gider", amount: "", cat: gelir ? "diger" : "yemek", note: "", date: dkey() }; openSheet(txForm); },
+  "tx-list": () => openSheet(txListView, true),
+  "tx-edit": (el) => { const t = S.wallet.tx.find((x) => x.id === el.dataset.id); if (t.kind === "borc") return toast("Borç ödemesini Borçlar'dan düzenle"); F = { ...t, amount: String(t.amount).replace(".", ",") }; openSheet(txForm); },
+  "tx-save": () => {
+    const amount = num(F.amount);
+    if (!(amount > 0)) return toast("Tutarı gir");
+    const w = walletEnsure();
+    const data = { kind: F.kind, amount, cat: F.cat, note: (F.note || "").trim(), date: F.date || dkey() };
+    if (F.id) Object.assign(w.tx.find((x) => x.id === F.id), data); else w.tx.push({ id: uid(), at: Date.now(), ...data });
+    closeSheet();
+    if (!walletLogXp()) save();
+    render();
+    const m = monthSummary(w, dkey());
+    if (F.kind === "gider" && m.free > 0 && m.left < 0) setTimeout(() => toast(`Bu ayki bütçeyi ${money(-m.left)} aştın`), 700);
+  },
+  "tx-del": () => { S.wallet.tx = S.wallet.tx.filter((x) => x.id !== F.id); closeSheet(); save(); render(); },
+  "inc-new": () => { F = { rec: "inc", name: "", amount: "", cat: "harclik", day: "" }; openSheet(recForm); },
+  "fix-new": () => { F = { rec: "fix", name: "", amount: "", day: "" }; openSheet(recForm); },
+  "inc-edit": (el) => { const i = S.wallet.income.find((x) => x.id === el.dataset.id); F = { rec: "inc", ...i, amount: String(i.amount), day: i.day ? String(i.day) : "" }; openSheet(recForm); },
+  "fix-edit": (el) => { const i = S.wallet.fixed.find((x) => x.id === el.dataset.id); F = { rec: "fix", ...i, amount: String(i.amount), day: i.day ? String(i.day) : "" }; openSheet(recForm); },
+  "rec-save": () => {
+    const name = cap((F.name || "").trim()), amount = num(F.amount), day = Math.min(31, Math.max(0, parseInt(F.day) || 0));
+    if (!name || !(amount > 0)) return toast("Ad ve tutar gir");
+    const w = walletEnsure(), list = F.rec === "inc" ? w.income : w.fixed;
+    const data = { name, amount, day, cat: F.cat || "" };
+    if (F.id) Object.assign(list.find((x) => x.id === F.id), data); else list.push({ id: uid(), ...data });
+    closeSheet(); save(); render();
+  },
+  "rec-del": () => { const w = S.wallet; if (F.rec === "inc") w.income = w.income.filter((x) => x.id !== F.id); else w.fixed = w.fixed.filter((x) => x.id !== F.id); closeSheet(); save(); render(); },
+  "fix-pay": (el) => {
+    const w = S.wallet, mk = monthKey(dkey()), id = el.dataset.id;
+    w.paid[mk] ||= {};
+    if (w.paid[mk][id]) delete w.paid[mk][id]; else { w.paid[mk][id] = Date.now(); addStat("duzen", 5); grant(5, 2, "Fatura ödendi"); }
+    save(); render();
+  },
+  "debt-new": () => { F = { name: "", total: "", paid: "", monthly: "", due: "" }; openSheet(debtForm); },
+  "debt-edit": (el) => { const d = S.wallet.debts.find((x) => x.id === el.dataset.id); F = { ...d, total: String(d.total), paid: String(d.paid), monthly: d.monthly ? String(d.monthly) : "" }; openSheet(debtForm); },
+  "debt-save": () => {
+    const name = cap((F.name || "").trim()), total = num(F.total);
+    if (!name || !(total > 0)) return toast("Ad ve toplam tutar gir");
+    const w = walletEnsure(), data = { name, total, paid: Math.min(total, num(F.paid)), monthly: num(F.monthly), due: F.due || "" };
+    if (F.id) Object.assign(w.debts.find((x) => x.id === F.id), data); else w.debts.push({ id: uid(), ...data });
+    closeSheet(); save(); render();
+  },
+  "debt-del": () => { S.wallet.debts = S.wallet.debts.filter((x) => x.id !== F.id); closeSheet(); save(); render(); },
+  "debt-pay": (el) => { const d = S.wallet.debts.find((x) => x.id === el.dataset.id); F = { id: d.id, amount: d.monthly ? String(Math.min(d.monthly, debtLeft(d))) : "" }; openSheet(payForm); },
+  "pay-save": () => {
+    const w = S.wallet, d = w.debts.find((x) => x.id === F.id), amount = Math.min(num(F.amount), debtLeft(d));
+    if (!(amount > 0)) return toast("Tutarı gir");
+    d.paid += amount;
+    w.tx.push({ id: uid(), at: Date.now(), kind: "borc", amount, cat: "borc", note: d.name, date: dkey(), debt: d.id });
+    closeSheet();
+    if (!debtLeft(d)) { addStat("duzen", 100); grant(100, 50, `${d.name} bitti 🎉`); confetti(); }
+    else { addStat("duzen", 15); grant(15, 7, "Borç ödemesi"); }
+    render();
+  },
+  "wsh-new": () => { F = { title: "", price: "", kind: "istek" }; openSheet(wishForm); },
+  "wsh-edit": (el) => { const x = S.wallet.wishes.find((y) => y.id === el.dataset.id); F = { ...x, price: x.price ? String(x.price) : "" }; openSheet(wishForm); },
+  "wsh-save": () => {
+    const title = cap((F.title || "").trim());
+    if (!title) return toast("Ne olduğunu yaz");
+    const w = walletEnsure(), data = { title, price: num(F.price), kind: F.kind };
+    if (F.id) Object.assign(w.wishes.find((x) => x.id === F.id), data); else w.wishes.push({ id: uid(), added: dkey(), done: 0, ...data });
+    closeSheet(); save(); render();
+  },
+  "wsh-buy": () => {
+    const w = S.wallet, x = w.wishes.find((y) => y.id === F.id);
+    x.done = Date.now(); x.result = "aldim";
+    if (x.price) w.tx.push({ id: uid(), at: Date.now(), kind: "gider", amount: x.price, cat: x.kind === "ihtiyac" ? "diger" : "giyim", note: x.title, date: dkey() });
+    closeSheet(); save(); render(); toast(x.price ? `${money(x.price)} harcama olarak yazıldı` : "Listeden çıkarıldı");
+  },
+  "wsh-skip": () => {
+    const x = S.wallet.wishes.find((y) => y.id === F.id);
+    x.done = Date.now(); x.result = "vazgectim";
+    closeSheet(); addStat("irade", 15); grant(15, 8, x.price ? `${money(x.price)} cebinde kaldı` : "Vazgeçtin");
+    render();
+  },
+  "wsh-del": () => { S.wallet.wishes = S.wallet.wishes.filter((x) => x.id !== F.id); closeSheet(); save(); render(); },
+  /* garaj */
+  "veh-new": () => { F = { name: "", type: "motor", km: "" }; openSheet(vehForm); },
+  "veh-edit": (el) => { const v = vById(el.dataset.id); F = { id: v.id, name: v.name, km: String(v.km) }; openSheet(vehForm); },
+  "veh-save": () => {
+    const name = cap((F.name || "").trim()), km = Math.max(0, parseInt(F.km) || 0);
+    if (!name) return toast("Bir ad ver");
+    const g = garageEnsure();
+    if (F.id) { const v = vById(F.id); v.name = name; if (km !== v.km) { v.km = km; v.kmDate = dkey(); } }
+    else g.vehicles.push(newVehicle({ name, type: F.type, km }, dkey()));
+    closeSheet(); save(); render();
+  },
+  "veh-del": () => { if (!confirm("Araç ve tüm kayıtları silinsin mi?")) return; S.garage.vehicles = S.garage.vehicles.filter((v) => v.id !== F.id); closeSheet(); save(); render(); },
+  "km-upd": (el) => { const v = vById(el.dataset.id); F = { vid: v.id, km: String(v.km) }; openSheet(kmForm); },
+  "km-save": () => {
+    const v = vById(F.vid), km = parseInt(F.km) || 0;
+    if (km < v.km && !confirm(`Yeni km (${km}) eskisinden (${v.km}) düşük. Yine de kaydedilsin mi?`)) return;
+    v.km = km; v.kmDate = dkey(); closeSheet(); save(); render();
+    const late = v.items.filter((it) => itemState(v, it, dkey()).status === "late");
+    if (late.length) setTimeout(() => toast(`🔧 Vakti gelen: ${late.map((x) => x.name).slice(0, 2).join(", ")}`), 400);
+  },
+  "fuel-new": (el) => { const v = vById(el.dataset.id); F = { vid: v.id, km: String(v.km), liters: "", cost: "" }; openSheet(fuelForm); },
+  "fuel-save": () => {
+    const v = vById(F.vid), km = parseInt(F.km) || v.km, liters = num(F.liters), cost = num(F.cost);
+    if (!liters && !cost) return toast("Litre ya da tutar gir");
+    v.fuel.push({ date: dkey(), km, liters, cost });
+    if (km > v.km) { v.km = km; v.kmDate = dkey(); }
+    if (cost) walletEnsure().tx.push({ id: uid(), at: Date.now(), kind: "gider", amount: cost, cat: "yakit", note: v.name, date: dkey() });
+    closeSheet(); if (!(cost && walletLogXp())) save(); render();
+  },
+  "vlog-new": (el) => { const v = vById(el.dataset.id); F = { vid: v.id, note: "", km: String(v.km), cost: "" }; openSheet(vlogForm); },
+  "vlog-save": () => {
+    const v = vById(F.vid), note = cap((F.note || "").trim()), cost = num(F.cost), km = parseInt(F.km) || v.km;
+    if (!note) return toast("Ne yapıldığını yaz");
+    v.log.push({ date: dkey(), km, note, cost });
+    if (km > v.km) { v.km = km; v.kmDate = dkey(); }
+    if (cost) walletEnsure().tx.push({ id: uid(), at: Date.now(), kind: "gider", amount: cost, cat: "diger", note: `${v.name}: ${note}`, date: dkey() });
+    closeSheet(); save(); render();
+  },
+  "mi-new": (el) => { const v = vById(el.dataset.v); F = { vid: v.id, name: "", everyKm: "0", everyDays: "0", lastKm: String(v.km), lastDate: dkey() }; openSheet(miForm); },
+  "mi-edit": (el) => { const v = vById(el.dataset.v), it = v.items.find((x) => x.id === el.dataset.id); F = { vid: v.id, id: it.id, name: it.name, everyKm: String(it.everyKm), everyDays: String(it.everyDays), lastKm: String(it.lastKm), lastDate: it.lastDate }; openSheet(miForm); },
+  "mi-save": () => {
+    const v = vById(F.vid), name = cap((F.name || "").trim()), ek = parseInt(F.everyKm) || 0, ed = parseInt(F.everyDays) || 0;
+    if (!name) return toast("Ad yaz");
+    if (!ek && !ed) return toast("Km ya da gün aralığından en az birini gir");
+    const data = { name, everyKm: ek, everyDays: ed, lastKm: parseInt(F.lastKm) || 0, lastDate: F.lastDate || dkey() };
+    if (F.id) Object.assign(v.items.find((x) => x.id === F.id), data); else v.items.push(newGItem(name, ek, ed, data.lastKm, data.lastDate));
+    closeSheet(); save(); render();
+  },
+  "mi-del": () => { const v = vById(F.vid); v.items = v.items.filter((x) => x.id !== F.id); closeSheet(); save(); render(); },
+  "mi-done": (el) => { const v = vById(el.dataset.v); F = { vid: v.id, id: el.dataset.id, km: String(v.km), cost: "" }; openSheet(miDoneForm); },
+  "mi-done-save": () => {
+    const v = vById(F.vid), it = v.items.find((x) => x.id === F.id), km = parseInt(F.km) || v.km, cost = num(F.cost);
+    it.lastKm = km; it.lastDate = dkey();
+    if (km > v.km) { v.km = km; v.kmDate = dkey(); }
+    v.log.push({ date: dkey(), km, note: it.name, cost });
+    if (cost) walletEnsure().tx.push({ id: uid(), at: Date.now(), kind: "gider", amount: cost, cat: "diger", note: `${v.name}: ${it.name}`, date: dkey() });
+    closeSheet(); addStat("duzen", 10); grant(10, 5, it.name); render();
+  },
+  "doc-new": (el) => { F = { vid: el.dataset.v, name: "", due: "" }; openSheet(docForm); },
+  "doc-edit": (el) => { const v = vById(el.dataset.v), d = v.docs.find((x) => x.id === el.dataset.id); F = { vid: v.id, ...d }; openSheet(docForm); },
+  "doc-save": () => {
+    const v = vById(F.vid), name = (F.name || "").trim();
+    if (!name || !F.due) return toast("Ad ve tarih gir");
+    if (F.id) Object.assign(v.docs.find((x) => x.id === F.id), { name, due: F.due }); else v.docs.push(newDoc(name, F.due));
+    closeSheet(); save(); render();
+  },
+  "doc-del": () => { const v = vById(F.vid); v.docs = v.docs.filter((x) => x.id !== F.id); closeSheet(); save(); render(); },
   "go-rewards": () => { UI.tab = "rewards"; render(); scrollTo(0, 0); },
   "go-me": () => { UI.tab = "me"; render(); scrollTo(0, 0); },
   quick: () => {
