@@ -377,3 +377,25 @@ button, a, [data-a] { touch-action: manipulation; }
 #undo-bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #undo-bar button{flex:none;font-family:var(--px);font-weight:700;color:var(--acc);background:none;border:2px solid var(--acc);padding:6px 12px}
 @keyframes undoIn{from{transform:translateY(12px);opacity:0}}
+
+/* oda eşyaları & evcil hayvan */
+.room .rug{position:absolute;left:50%;bottom:2px;transform:translateX(-50%);opacity:.9}
+.room .poster{position:absolute;right:86px;top:14px}
+.room .shelf{position:absolute;right:12px;top:56px;display:flex;flex-direction:column;align-items:center}
+.room .shelf .on{display:flex;gap:4px;align-items:flex-end;margin-bottom:-1px}
+.room .floorl{position:absolute;left:22px;bottom:12px;display:flex;gap:6px;align-items:flex-end}
+.room .petbox{position:absolute;left:calc(50% + 46px);bottom:8px;background:none;border:0;padding:0;cursor:pointer}
+.room .petbox svg{animation:petIdle 2.4s steps(2) infinite;transform-origin:bottom center}
+.room .petbox.zz svg{animation:none}
+.room .petbox.zz::after{content:"z";position:absolute;right:-4px;top:-10px;font-family:var(--px);color:var(--muted);font-size:12px;animation:zz 2s steps(3) infinite}
+@keyframes petIdle{50%{transform:scaleY(.94)}}
+@keyframes zz{0%{opacity:0;transform:translateY(4px)}50%{opacity:1}100%{opacity:0;transform:translateY(-6px)}}
+.petbig.hop svg{animation:hop .45s steps(3)}
+@keyframes hop{50%{transform:translateY(-14px)}}
+.itemgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.itemcell{border:2px solid var(--line);background:var(--surf);padding:10px 6px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;font-size:12px;cursor:pointer}
+.itemcell .pic{height:44px;display:flex;align-items:flex-end}
+.itemcell.locked{opacity:.45;cursor:default}
+.itemcell.locked .pic{filter:grayscale(1)}
+.petbig svg,.sheet .center>svg.pet{display:block;margin:0 auto}
+.hearts b{color:#e98a9a}

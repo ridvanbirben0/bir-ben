@@ -12,6 +12,7 @@ import { freshHealth, wakeTimesFrom, bedTimesFor, cyclesForGoal, finishSleep, sl
 import { PTYPES, PICONS, PSTATUS, freshProjects, newItem, newProject, lastStage, progress, stageCounts, weekMin, totalMin, daysSinceWork, workXp, hText, presetRidvan } from "./projects.js";
 import { EXP_CATS, INC_CATS, freshWallet, monthKey, tl as money, num, monthSummary, billsDue, debtLeft, coolLeft, lastNDays } from "./wallet.js";
 import { DOC_PRESETS, VTYPES, freshGarage, newVehicle, newItem as newGItem, newDoc, itemState, docState, alerts, consumption, fmtKm } from "./garage.js";
+import { PETS, PET_COLORS, PET_UNLOCK, petSVG, ITEMS, itemSVG, unlockedItems, petMood, moodText, MOOD_LINES } from "./room.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -125,6 +126,8 @@ const fresh = () => ({
   projects: null,
   wallet: null,
   garage: null,
+  pet: null,
+  roomHide: [],
   me: null, meDraft: null, statXp: null, shields: 1, shieldDays: {}, penaltyDays: {}, chores: [],
   prefs: { theme: "auto", lat: DEFAULT_PLACE.lat, lon: DEFAULT_PLACE.lon, place: DEFAULT_PLACE.place },
   avatar: { ...DEFAULT_AVATAR },
@@ -423,6 +426,7 @@ function showLevelUp(l) {
     <div class="big">${l}</div>
     <div class="title-badge mt">${titleOf(l)}</div>
     ${unlocked.length ? `<div class="mt gold" style="font-weight:800">🎁 Açılan ödül: ${unlocked.map((r) => esc(r.title)).join(", ")}</div>` : ""}
+    ${(() => { const its = ITEMS.filter((it) => it.need === "Level " + l).map((it) => it.name); if (l === PET_UNLOCK && !S.pet) its.unshift("Evcil hayvan 🐾"); return its.length ? `<div class="mt" style="font-weight:800;color:var(--acc)">🏠 Odana geldi: ${its.join(", ")}</div>` : ""; })()}
     <div class="muted small mt">Devam et. Bir sonraki level ${need(l)} XP uzakta.</div>
     <button class="btn mt2" data-a="close-lvl">Harika!</button></div>`;
   document.body.appendChild(el);
@@ -460,6 +464,67 @@ function ring(pct, size = 92) {
 
 /* ================= EKRANLAR ================= */
 const xpBlocks = (pct, n = 10, cls = "") => `<div class="xpblocks ${cls}">${Array.from({ length: n }, (_, i) => `<i class="${i < Math.round((pct / 100) * n) ? "on" : ""}"></i>`).join("")}</div>`;
+/* ---------- Oda & evcil hayvan ---------- */
+const petYoung = () => S.pet && daysBetweenK(S.pet.born, dkey()) < 14;
+function daysBetweenK(a, b) { return Math.round((parseKey(b) - parseKey(a)) / 864e5); }
+function petMoodNow() {
+  const k = dkey();
+  const days = [0, 1, 2].map((i) => dayStat(addDaysK(k, -i)));
+  return petMood(S.pet, { days, streak: streakInfo().total, pettedToday: !!S.pet.petted?.[k] });
+}
+function roomLayers(P, lvl, sleepy) {
+  const hide = S.roomHide || [];
+  const its = unlockedItems(S, lvl).filter((it) => !hide.includes(it.id));
+  const by = (slot) => its.filter((i) => i.slot === slot);
+  const shelf = by("shelfbase")[0];
+  const petSleep = sleepy || !!S.health?.sleep.cur;
+  return {
+    back: `${by("rug").map((it) => `<div class="rug">${itemSVG(it, P)}</div>`).join("")}
+      ${by("wall").map((it) => `<div class="poster">${itemSVG(it, P)}</div>`).join("")}
+      ${shelf ? `<div class="shelf"><div class="on">${by("shelf").slice(0, 4).map((it) => itemSVG(it, P)).join("")}</div>${itemSVG(shelf, P)}</div>` : ""}
+      ${by("floorL").length ? `<div class="floorl">${by("floorL").map((it) => itemSVG(it, P)).join("")}</div>` : ""}`,
+    front: S.pet ? `<button class="petbox ${petSleep ? "zz" : ""}" data-a="pet-open" aria-label="${esc(S.pet.name)}">${petSVG(S.pet, { sleeping: petSleep, scale: petYoung() ? 3 : 4 })}</button>` : "",
+  };
+}
+function petAdoptCard() {
+  if (S.pet || levelInfo(S.xp).level < PET_UNLOCK) return "";
+  return `<div class="card mt accent"><div class="row"><div class="grow"><div class="label" style="color:var(--acc)">Level ${PET_UNLOCK} ödülü</div><b class="px-font" style="font-size:16px">🐾 Bir arkadaş seni bekliyor</b>
+    <div class="tiny muted">Görevlerini yaptıkça mutlu olur, odanda seninle yaşar.</div></div><button class="btn sm" data-a="pet-adopt">Tanış</button></div></div>`;
+}
+function petAdoptForm() {
+  return `<div class="row between"><h2>${S.pet ? "Arkadaşın" : "🐾 Yeni arkadaş"}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <div class="center mt" style="min-height:70px">${petSVG({ type: F.type, color: F.color }, { scale: 7 })}</div>
+  <label class="f"><span>Tür</span>${seg("type", Object.entries(PETS).map(([k, p]) => [k, p.label]), F.type)}</label>
+  <label class="f"><span>Renk</span><div class="swatches">${Object.entries(PET_COLORS).map(([k, c]) => `<button data-a="seg" data-k="color" data-v="${k}" class="${F.color === k ? "on" : ""}" style="background:${c}" aria-label="${k}"></button>`).join("")}</div></label>
+  <label class="f"><span>Adı</span>${inp("name", "text", "Örn: Pamuk")}</label>
+  <button class="btn block mt2" data-a="pet-save">${S.pet ? "Kaydet" : "Sahiplen 🤍"}</button><div style="height:12px"></div>`;
+}
+function petView() {
+  const p = S.pet, m = petMoodNow(), k = dkey();
+  const lines = MOOD_LINES[m >= 70 ? "high" : m >= 40 ? "mid" : "low"];
+  const line = lines[(parseKey(k).getDate() + p.name.length) % lines.length];
+  const age = daysBetweenK(p.born, k);
+  const hearts = Math.round(m / 20);
+  return `<div class="row between"><h2>${esc(p.name)}</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <div class="center mt2"><div class="petbig">${petSVG(p, { scale: 9 })}</div>
+    <div class="px-font hearts" style="font-size:22px;margin-top:10px;letter-spacing:2px"><b>${"♥".repeat(hearts)}</b><span class="muted" style="opacity:.4">${"♥".repeat(5 - hearts)}</span></div>
+    <b class="px-font">${moodText(m)}</b><p class="small muted" style="margin:6px 0 0">${line}</p></div>
+  <div class="chips mt2" style="justify-content:center"><span class="chip">${PETS[p.type].label}</span><span class="chip">${age} günlük</span><span class="chip">${age < 14 ? `Yavru · ${14 - age} gün sonra büyür` : "Yetişkin"}</span></div>
+  <p class="tiny muted center mt">Ruh hâli son 3 günde görevlerini ne kadar bitirdiğine ve serine bağlı. Kötü bir gün onu üzer ama asla kaybetmezsin.</p>
+  <button class="btn block mt2 ${p.petted?.[k] ? "ghost" : ""}" data-a="pet-pet">${p.petted?.[k] ? "Bugün sevdin 🤍" : "Sev 🤍 (+3 XP)"}</button>
+  <button class="btn ghost block mt" data-a="pet-edit">Adını / rengini değiştir</button><div style="height:12px"></div>`;
+}
+function roomItemsView() {
+  const lvl = levelInfo(S.xp).level, P = PAL[currentTheme()], hide = S.roomHide || [];
+  return `<div class="row between"><h2>🏠 Odam</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
+  <p class="small muted">Level atladıkça ve başarı kazandıkça odana eşya gelir. Açılanları gizleyip gösterebilirsin.</p>
+  <div class="itemgrid">${[{ id: "pet", name: S.pet ? esc(S.pet.name) : "Evcil hayvan", pet: true }, ...ITEMS].map((it) => {
+    if (it.pet) { const on = !!S.pet; return `<div class="itemcell ${on ? "" : "locked"}" ${on ? 'data-a="pet-open"' : lvl >= PET_UNLOCK ? 'data-a="pet-adopt"' : ""}><div class="pic">${petSVG(S.pet || { type: "kedi", color: "gri" }, { scale: 3 })}</div><b>${it.name}</b><span class="tiny muted">${on ? "Odanda" : lvl >= PET_UNLOCK ? "Tanışmaya hazır" : "Level " + PET_UNLOCK}</span></div>`; }
+    const open = it.req(S, lvl), shown = open && !hide.includes(it.id);
+    return `<div class="itemcell ${open ? "" : "locked"}" ${open ? `data-a="room-tog" data-id="${it.id}"` : ""}><div class="pic">${itemSVG(it, P)}</div><b>${it.name}</b><span class="tiny ${shown ? "green" : "muted"}">${open ? (shown ? "Odada ✓" : "Gizli") : "🔒 " + it.need}</span></div>`;
+  }).join("")}</div><div style="height:12px"></div>`;
+}
+
 function roomHtml({ editable = false } = {}) {
   const P = PAL[currentTheme()];
   const dark = currentTheme() === "dark";
@@ -476,11 +541,14 @@ function roomHtml({ editable = false } = {}) {
   const win = `<svg class="px" width="78" height="78" viewBox="0 0 14 14" shape-rendering="crispEdges" aria-hidden="true"><rect width="14" height="14" fill="${P.frame}"/>${sky}<rect x="6.5" y="1" width="1" height="12" fill="${P.frame}"/><rect x="1" y="6.5" width="12" height="1" fill="${P.frame}"/></svg>`;
   const wilted = st.total === 0 && S.stats.tasksDone > 0;
   const plant = lvl >= 5 ? pixSVG(PLANT, { L: wilted ? P.muted : P.ok, K: P.acc }, 6) : lvl >= 3 ? pixSVG(SPROUT, { L: P.ok, K: P.acc }, 6) : "";
+  const L = roomLayers(P, lvl, sleepy);
   return `<div class="room">
     <div class="wall" style="background:${P.wall}"></div><div class="floor" style="background:${P.floor}"></div>
     <div class="window">${win}</div>
+    ${L.back}
     <div class="char">${avatarSVG(S.avatar, 6, { sleepy, happy, athletic, outfit: outfitFor(S.avatar, k), headphones: !!S.focus && Date.now() < S.focus.endAt })}</div>
     ${plant ? `<div class="plant">${plant}</div>` : ""}
+    ${L.front}
     ${editable ? `<button class="icon-btn edit" data-a="avatar-open" aria-label="Karakteri düzenle">✎</button>` : ""}
   </div>`;
 }
@@ -1095,6 +1163,7 @@ function renderToday() {
     <div class="quote" style="margin-top:4px">“${esc(quote)}”</div>
     </div>
   </div>
+  ${petAdoptCard()}
   ${!S.me?.done ? `<div class="card mt accent"><div class="label" style="color:var(--acc)">Karakter Oluşturma</div><b class="px-font" style="font-size:17px">Seni tanıyalım</b>
     <p class="small muted" style="margin:6px 0 10px">~10 dakikalık test: sınıfın, zayıf noktan, sana özel XP kuralları ve öneriler.${S.meDraft ? " Kaldığın yerden devam edebilirsin." : ""}</p>
     <button class="btn sm" data-a="persona-open">${S.meDraft ? "Devam et" : "Teste başla"}</button></div>` : ""}
@@ -1924,6 +1993,7 @@ function renderMe() {
   <button class="card row mt" data-a="go-rewards" style="width:100%;text-align:left;color:var(--ink)"><span style="color:var(--acc)">${icon("gift", "currentColor", 3)}</span><div class="grow"><b class="px-font" style="font-size:16px">Ödüller</b><div class="tiny muted">${S.gold} altın · ${openRewards} ödül alınabilir</div></div><span class="muted px-font">›</span></button>
   <button class="card row mt" data-a="go-wallet" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">💰</span><div class="grow"><b class="px-font" style="font-size:16px">Cüzdan</b><div class="tiny muted">${S.wallet && (S.wallet.income.length || S.wallet.fixed.length) ? `Bu ay kalan: ${money(monthSummary(S.wallet, dkey()).left)}` : "Gelir, gider, borç, istek listesi"}</div></div><span class="muted px-font">›</span></button>
   <button class="card row mt" data-a="go-garage" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">🏍️</span><div class="grow"><b class="px-font" style="font-size:16px">Garaj</b><div class="tiny muted">${S.garage?.vehicles.length ? (alerts(S.garage, dkey()).length ? `${alerts(S.garage, dkey()).length} hatırlatma var` : `${esc(S.garage.vehicles[0].name)} · ${fmtKm(S.garage.vehicles[0].km)}`) : "Motor bakımı, sigorta, muayene"}</div></div><span class="muted px-font">›</span></button>
+  <button class="card row mt" data-a="room-open" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">🏠</span><div class="grow"><b class="px-font" style="font-size:16px">Odam</b><div class="tiny muted">${unlockedItems(S, levelInfo(S.xp).level).length}/${ITEMS.length} eşya${S.pet ? " · " + esc(S.pet.name) : ""}</div></div><span class="muted px-font">›</span></button>
   <div class="section-title"><h2>Statlar</h2></div>
   <div class="card">${Object.entries(STATS).map(([k, st2]) => { const L = statLevel(S.statXp[k]); return `<div class="row" style="padding:5px 0"><span class="px-font" style="width:64px;font-size:13px">${st2.label}</span><span class="px-font" style="width:34px;font-size:13px;color:${st2.color}">${L.level}</span><div class="grow"><div class="xpblocks thin">${Array.from({ length: 10 }, (_, i) => `<i style="${i < Math.round(L.pct / 10) ? "background:" + st2.color : ""}"></i>`).join("")}</div></div></div>`; }).join("")}
     <p class="tiny muted" style="margin:8px 0 0">${Object.values(STATS).map((x) => `${x.label}: ${x.desc}`).join(" · ")}</p></div>
@@ -1952,7 +2022,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.8</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.9</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2885,6 +2955,26 @@ const A = {
     closeSheet(); save(); render();
   },
   "doc-del": () => { const v = vById(F.vid); v.docs = v.docs.filter((x) => x.id !== F.id); closeSheet(); save(); render(); },
+  "pet-adopt": () => { F = { type: "kedi", color: "turuncu", name: "" }; openSheet(petAdoptForm); },
+  "pet-edit": () => { F = { type: S.pet.type, color: S.pet.color, name: S.pet.name }; openSheet(petAdoptForm); },
+  "pet-save": () => {
+    const name = cap((F.name || "").trim());
+    if (!name) return toast("Bir ad ver");
+    const first = !S.pet;
+    S.pet = Object.assign(S.pet || { born: dkey(), petted: {} }, { type: F.type, color: F.color, name });
+    closeSheet(); save(); render();
+    if (first) { confetti(); toast(`🐾 ${name} artık odanda!`, "gold"); }
+  },
+  "pet-open": () => openSheet(petView),
+  "pet-pet": () => {
+    const k = dkey(); S.pet.petted ||= {};
+    if (S.pet.petted[k]) return toast(`${S.pet.name} mutlu 🤍`);
+    S.pet.petted[k] = 1; addStat("ruh", 3); grant(3, 1, S.pet.name + " 🤍");
+    document.querySelector(".petbig")?.classList.add("hop");
+    setTimeout(() => rerenderSheet(), 450);
+  },
+  "room-open": () => openSheet(roomItemsView, true),
+  "room-tog": (el) => { S.roomHide ||= []; const id = el.dataset.id; S.roomHide = S.roomHide.includes(id) ? S.roomHide.filter((x) => x !== id) : [...S.roomHide, id]; save(); rerenderSheet(); render(); },
   "go-rewards": () => { UI.tab = "rewards"; render(); scrollTo(0, 0); },
   "go-me": () => { UI.tab = "me"; render(); scrollTo(0, 0); },
   quick: () => {
