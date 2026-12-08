@@ -164,6 +164,38 @@ function garageAlerts(st: any, day: string) {
   return out;
 }
 
+/* ---------- haftalık rapor ---------- */
+// deno-lint-ignore no-explicit-any
+function weekSummary(st: any, day: string) {
+  let s = 0, d = 0, won = 0, active = 0, sleepSum = 0, nights = 0;
+  for (let i = 6; i >= 0; i--) {
+    const k = addDay(day, -i);
+    if (st.createdAt && k < st.createdAt) continue;
+    const info = todayInfo(st, k);
+    if (info.total) { s += info.total; d += info.done; active++; if (info.done / info.total >= 0.6) won++; }
+    const e = st.health?.sleep?.log?.[k];
+    if (e) { sleepSum += (e.wake - e.bed) / 60000; nights++; }
+  }
+  const ws = addDay(day, -6);
+  // deno-lint-ignore no-explicit-any
+  const workouts = (st.fitness?.sessions || []).filter((x: any) => x.date >= ws && x.date <= day).length;
+  // deno-lint-ignore no-explicit-any
+  const km = (st.fitness?.runs || []).filter((r: any) => r.date >= ws && r.date <= day).reduce((a: number, r: any) => a + (+r.km || 0), 0);
+  return { s, d, won, active, sleep: nights ? sleepSum / nights : 0, workouts, km };
+}
+// deno-lint-ignore no-explicit-any
+function weekMessage(st: any, w: ReturnType<typeof weekSummary>) {
+  const pct = w.s ? Math.round((w.d / w.s) * 100) : 0;
+  const extra = [w.workouts ? `${w.workouts} antrenman` : "", w.km ? `${w.km.toFixed(1)} km koşu` : "", w.sleep ? `ort. ${(w.sleep / 60).toFixed(1).replace(".", ",")} sa uyku` : ""].filter(Boolean).join(", ");
+  const tail = extra ? ` ${extra[0].toUpperCase()}${extra.slice(1)}.` : "";
+  switch (st.me?.cls) {
+    case "W": return { title: `⚔️ Haftanın skoru: ${w.won}/${w.active} gün`, body: `${w.won >= 5 ? "Güçlü bir hafta." : "Gelecek hafta rövanş."}${tail} Raporuna bak, hedefini koy.` };
+    case "K": return { title: "🧭 Haftanın özeti hazır", body: `Görevlerin %${pct}'i tamam.${tail} Gelecek hafta neyi deneyeceksin?` };
+    case "M": return { title: `🛡️ ${w.s} sözün ${w.d}'ini tuttun`, body: `${pct >= 80 ? "Güvenilirsin." : "Sağlam devam."}${tail} 3 soruyla haftanı kapat, +20 XP.` };
+    default: return { title: `📊 Haftan: görevlerin %${pct}'i`, body: `${w.won}/${w.active} gün hedefin üstünde.${tail} Raporun ve değerlendirmen seni bekliyor (+20 XP).` };
+  }
+}
+
 /* ---------- ilaçlar ---------- */
 // deno-lint-ignore no-explicit-any
 function medDoses(st: any, day: string) {
@@ -231,6 +263,11 @@ async function tick() {
       if (inR && await once(row.user_id, "bed", night)) {
         await sendTo(row.user_id, { title: `🌙 30 dk sonra yatma vakti (${bed})`, body: "Ekranı kıs, yarını hazırla. Yatınca uygulamada \"Yatıyorum\" de.", tag: "bed" }, "bed");
       }
+    }
+    // pazar 20:30: haftalık rapor
+    if (wday(t.day) === 6 && inWin("20:30") && await once(row.user_id, "weekly", t.day)) {
+      const w = weekSummary(st, t.day);
+      if (w.s) { const m = weekMessage(st, w); await sendTo(row.user_id, { ...m, tag: "weekly" }, "weekly"); }
     }
     // sınavdan önceki akşam 20:00
     for (const e of examsAhead(st, t.day, 1).filter((e: { left: number }) => e.left === 1)) {

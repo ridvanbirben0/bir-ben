@@ -127,6 +127,8 @@ const fresh = () => ({
   wallet: null,
   garage: null,
   pet: null,
+  reviews: {},
+  xpDay: {},
   roomHide: [],
   me: null, meDraft: null, statXp: null, shields: 1, shieldDays: {}, penaltyDays: {}, chores: [],
   prefs: { theme: "auto", lat: DEFAULT_PLACE.lat, lon: DEFAULT_PLACE.lon, place: DEFAULT_PLACE.place },
@@ -296,6 +298,7 @@ function rollover() {
 function grant(xp, gold, label) {
   const before = levelInfo(S.xp).level;
   S.xp += xp;
+  S.xpDay ||= {}; S.xpDay[dkey()] = (S.xpDay[dkey()] || 0) + xp;
   S.gold += gold;
   toast(`+${xp} XP${gold ? ` · +${gold} 🪙` : ""}${label ? " · " + label : ""}`, "xp");
   const after = levelInfo(S.xp).level;
@@ -343,6 +346,7 @@ function toggleTask(id, k = dkey()) {
     delete S.goldGiven[k][id];
     S.xp = Math.max(0, S.xp - xp);
     S.gold = Math.max(0, S.gold - g);
+    if (S.xpDay?.[k]) S.xpDay[k] = Math.max(0, S.xpDay[k] - xp);
     addStat(CAT_STAT[t.cat] || "duzen", -xp);
     S.stats.tasksDone = Math.max(0, S.stats.tasksDone - 1);
     if (t.type === "once") t.doneAt = null;
@@ -557,9 +561,9 @@ function render() {
   const tb = $("#tabbar");
   if (!S.onboarded) { tb.classList.add("hidden"); app.innerHTML = renderOnboarding(); return; }
   tb.classList.remove("hidden");
-  const tabOf = ["rewards", "wallet", "garage"].includes(UI.tab) ? "me" : UI.tab;
+  const tabOf = ["rewards", "wallet", "garage", "report"].includes(UI.tab) ? "me" : UI.tab;
   tb.querySelectorAll("button[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabOf));
-  const map = { today: renderToday, tasks: renderTasks, fit: renderFit, rewards: renderRewards, wallet: renderWallet, garage: renderGarage, me: renderMe };
+  const map = { today: renderToday, tasks: renderTasks, fit: renderFit, rewards: renderRewards, wallet: renderWallet, garage: renderGarage, report: renderReport, me: renderMe };
   app.innerHTML = map[UI.tab]();
 }
 
@@ -1163,6 +1167,8 @@ function renderToday() {
     <div class="quote" style="margin-top:4px">“${esc(quote)}”</div>
     </div>
   </div>
+  ${reportCard()}
+  ${focusOfWeek()}
   ${petAdoptCard()}
   ${!S.me?.done ? `<div class="card mt accent"><div class="label" style="color:var(--acc)">Karakter Oluşturma</div><b class="px-font" style="font-size:17px">Seni tanıyalım</b>
     <p class="small muted" style="margin:6px 0 10px">~10 dakikalık test: sınıfın, zayıf noktan, sana özel XP kuralları ve öneriler.${S.meDraft ? " Kaldığın yerden devam edebilirsin." : ""}</p>
@@ -1752,6 +1758,118 @@ function lifeAlertsCard() {
   return out.length ? `<div class="card mt"><div class="label">Hatırlatma</div><ul class="list-plain mt" style="margin-top:6px">${out.join("")}</ul></div>` : "";
 }
 
+/* ---------- Haftalık rapor ---------- */
+function weekData(ws) {
+  const days = Array.from({ length: 7 }, (_, i) => addDaysK(ws, i));
+  const today = dkey();
+  const past = days.filter((k) => k <= today);
+  // görevler
+  let s = 0, d = 0, perfect = 0, best = null;
+  const daily = days.map((k) => {
+    if (k > today || k < S.createdAt) return { k, s: 0, d: 0, pct: null };
+    const st = dayStat(k); s += st.s; d += st.d;
+    const pct = st.s ? st.d / st.s : null;
+    if (st.s >= 3 && st.d === st.s) perfect++;
+    if (pct !== null && (!best || pct > best.pct || (pct === best.pct && st.d > best.d))) best = { k, pct, d: st.d, s: st.s };
+    return { k, s: st.s, d: st.d, pct };
+  });
+  const won = daily.filter((x) => x.pct !== null && x.pct >= 0.6).length;
+  const active = daily.filter((x) => x.pct !== null).length;
+  // xp
+  const xp = days.reduce((a, k) => a + (S.xpDay?.[k] || 0), 0);
+  // uyku
+  let sl = null;
+  if (S.health) {
+    const n = days.map((k) => S.health.sleep.log[k]).filter(Boolean);
+    if (n.length) sl = { n: n.length, avg: n.reduce((a, e) => a + sleepMin(e), 0) / n.length };
+  }
+  // spor
+  const workouts = S.fitness.sessions.filter((x) => x.date >= ws && x.date <= days[6]).length;
+  const km = (S.fitness.runs || []).filter((r) => r.date >= ws && r.date <= days[6]).reduce((a, r) => a + (+r.km || 0), 0);
+  // okul
+  let went = 0, missed = 0;
+  for (const k of past) for (const c of classesOn(S.school, k)) {
+    if (c.course.attend === false) continue;
+    const v = S.school.att[`${k}|${c.course.id}|${c.slot.s}`];
+    if (v === "gittim") went++; else if (v) missed++;
+  }
+  // projeler
+  const proj = (S.projects?.list || []).map((p) => ({ name: p.name, icon: p.icon, min: p.log.filter((l) => l.date >= ws && l.date <= days[6]).reduce((a, l) => a + l.min, 0) })).filter((p) => p.min > 0).sort((a, b) => b.min - a.min);
+  // özgürlük
+  let cig = null, clean = null, soc = null;
+  if (S.free && freeOn()) {
+    const logs = days.map((k) => S.free.log[k]).filter(Boolean);
+    if (S.free.on.sigara) { const v = logs.filter((l) => l.sigara != null); if (v.length) cig = { total: v.reduce((a, l) => a + l.sigara, 0), n: v.length }; }
+    if (S.free.on.kalkan) { const v = logs.filter((l) => l.kalkan); if (v.length) clean = { clean: v.filter((l) => l.kalkan === "temiz").length, n: v.length }; }
+    if (S.free.on.sosyal) { const v = logs.filter((l) => l.sosyal != null); if (v.length) soc = v.reduce((a, l) => a + l.sosyal, 0) / v.length; }
+  }
+  // cüzdan
+  let spent = null;
+  if (S.wallet) {
+    const tx = S.wallet.tx.filter((t) => t.kind === "gider" && t.date >= ws && t.date <= days[6]);
+    if (tx.length) { const by = {}; tx.forEach((t) => (by[t.cat] = (by[t.cat] || 0) + t.amount)); const top = Object.entries(by).sort((a, b) => b[1] - a[1])[0]; spent = { total: tx.reduce((a, t) => a + t.amount, 0), top }; }
+  }
+  return { ws, days, daily, s, d, pct: s ? d / s : null, perfect, best, won, active, xp, sl, workouts, km, went, missed, proj, cig, clean, soc, spent };
+}
+function toneLine(r, prev) {
+  const cls = S.me?.cls || "S";
+  if (r.pct === null) return "Bu hafta henüz görev yok. Plan sekmesinden birkaç tane ekleyerek başla.";
+  const pct = Math.round(r.pct * 100), diff = prev?.pct != null ? Math.round((r.pct - prev.pct) * 100) : null;
+  if (cls === "W") return `${r.active} günün ${r.won}'ini kazandın${r.perfect ? `, ${r.perfect} kusursuz gün` : ""}. ${diff > 0 ? "Geçen haftayı geçtin." : diff < 0 ? "Geçen hafta daha iyiydin; rövanş zamanı." : "Gelecek hafta rekoru zorla."}`;
+  if (cls === "K") { const areas = [r.workouts || r.km ? "spor" : "", r.proj.length ? "projeler" : "", r.went ? "okul" : "", r.sl ? "uyku" : ""].filter(Boolean); return `Bu hafta ${areas.length ? areas.join(", ") + " alanlarında" : "farklı alanlarda"} hareket vardı. ${pct >= 60 ? "Çeşitlilik sana iyi geliyor." : "Gelecek hafta yeni bir şey dene, motivasyon gelir."}`; }
+  if (cls === "M") return `Kendine verdiğin ${r.s} sözün ${r.d}'ini tuttun. ${pct >= 80 ? "Güvenilirsin." : pct >= 60 ? "Sağlam bir hafta." : "Taahhütlerini biraz azaltmak, hepsini tutmaktan iyidir."}`;
+  return `Görevlerinin %${pct}'ini bitirdin${diff !== null ? ` (geçen haftaya göre ${diff >= 0 ? "+" : ""}${diff} puan)` : ""}. ${pct >= 80 ? "Plan işliyor." : pct >= 60 ? "Hedef çizgisinin üstündesin." : "Görev sayısını gerçekçi tutmayı dene."}`;
+}
+function renderReport() {
+  UI.repWeek ||= weekStartOf(addDaysK(dkey(), new Date().getDay() === 1 && new Date().getHours() < 14 ? -7 : 0));
+  const ws = UI.repWeek, r = weekData(ws), prev = weekData(addDaysK(ws, -7));
+  const thisWeek = ws === weekStartOf(dkey());
+  const rv = S.reviews?.[ws] || {};
+  const delta = (a, b, fmt = (x) => x, better = 1) => (b == null || a == null || a === b ? "" : `<span class="${(a - b) * better > 0 ? "green" : "red"} tiny"> ${a > b ? "▲" : "▼"} ${fmt(Math.abs(a - b))}</span>`);
+  const row = (ic, label, val, extra = "") => `<li class="row between small"><span>${ic} ${label}</span><span><b>${val}</b>${extra}</span></li>`;
+  const max = Math.max(1, ...r.daily.map((x) => x.s));
+  return `${backBar("Haftalık rapor")}
+  <div class="row between"><button class="icon-btn" data-a="rep-wk" data-v="-7" aria-label="Önceki hafta">‹</button><b class="px-font">${fmtShort(r.days[0])} – ${fmtShort(r.days[6])}</b>
+    <button class="icon-btn" data-a="rep-wk" data-v="7" aria-label="Sonraki hafta" ${thisWeek ? "disabled style='opacity:.3'" : ""}>›</button></div>
+  <div class="card mt accent"><div class="label" style="color:var(--acc)">${CLASSES[S.me?.cls]?.name || "Özet"}</div><p style="margin:6px 0 0;font-size:15.5px;line-height:1.45">${toneLine(r, prev)}</p>
+    <div class="chips mt"><span class="chip">Görev <b>${r.d}/${r.s}</b></span><span class="chip">Kazanılan gün <b>${r.won}/${r.active}</b></span>${r.xp ? `<span class="chip">XP <b>+${r.xp}</b></span>` : ""}${r.perfect ? `<span class="chip">Kusursuz <b>${r.perfect}</b></span>` : ""}</div></div>
+  <div class="card mt"><div class="label">Günler</div><div class="sbars">${r.daily.map((x) => `<div class="sbar"><div class="tiny muted">${x.s ? `${x.d}/${x.s}` : "–"}</div><div class="col" style="height:80px"><div style="height:${x.s ? Math.round((x.d / max) * 100) : 0}%;background:${x.pct >= 0.6 ? "var(--ok)" : "var(--warn)"}"></div></div><div class="tiny ${r.best && x.pct === r.best.pct && x.s ? "" : "muted"}" ${r.best && x.pct === r.best.pct && x.s ? 'style="color:var(--acc);font-weight:700"' : ""}>${DAYS[wday(x.k)]}</div></div>`).join("")}</div>
+    ${r.best ? (() => { const ties = r.daily.filter((x) => x.pct === r.best.pct && x.s); return `<p class="tiny muted" style="margin:8px 0 0">${ties.length > 1 ? "En iyi günlerin" : "En iyi günün"}: <b style="color:var(--ink)">${ties.map((x) => DAYS_LONG[wday(x.k)]).join(", ")}</b>${r.best.pct === 1 ? " (hepsi tamam)" : ` (%${Math.round(r.best.pct * 100)})`}</p>`; })() : ""}</div>
+  <div class="section-title"><h2>Alanlar</h2><span class="tiny muted">geçen haftaya göre</span></div>
+  <div class="card"><ul class="list-plain">
+    ${row("✅", "Görev tamamlama", r.pct != null ? "%" + Math.round(r.pct * 100) : "—", delta(r.pct != null ? Math.round(r.pct * 100) : null, prev.pct != null ? Math.round(prev.pct * 100) : null, (x) => x + " puan"))}
+    ${r.sl || prev.sl ? row("🌙", "Ort. uyku", r.sl ? durText(r.sl.avg) : "—", delta(r.sl?.avg, prev.sl?.avg, (x) => Math.round(x) + " dk")) : ""}
+    ${S.fitness.program || r.workouts ? row("🏋️", "Antrenman", r.workouts, delta(r.workouts, prev.workouts)) : ""}
+    ${r.km || prev.km ? row("🏃", "Koşu", r.km.toFixed(1) + " km", delta(+r.km.toFixed(1), +prev.km.toFixed(1), (x) => x.toFixed(1) + " km")) : ""}
+    ${r.went + r.missed ? row("📚", "Derse gittin", `${r.went}/${r.went + r.missed}`) : ""}
+    ${r.cig ? row("🚬", "Sigara (günlük ort.)", (r.cig.total / r.cig.n).toFixed(1), delta(+(r.cig.total / r.cig.n).toFixed(1), prev.cig ? +(prev.cig.total / prev.cig.n).toFixed(1) : null, (x) => x.toFixed(1), -1)) : ""}
+    ${r.clean ? row("🛡️", esc(tl("kalkan")), `${r.clean.clean}/${r.clean.n} temiz gün`) : ""}
+    ${r.soc != null ? row("📱", "Sosyal medya (ort.)", Math.round(r.soc) + " dk", delta(Math.round(r.soc), prev.soc != null ? Math.round(prev.soc) : null, (x) => x + " dk", -1)) : ""}
+    ${r.spent ? row("💸", "Harcama", money(r.spent.total), delta(Math.round(r.spent.total), prev.spent ? Math.round(prev.spent.total) : null, (x) => money(x), -1)) : ""}
+  </ul>
+  ${r.spent?.top ? `<p class="tiny muted" style="margin:8px 0 0">En çok: ${EXP_CATS[r.spent.top[0]] || r.spent.top[0]} · ${money(r.spent.top[1])}</p>` : ""}</div>
+  ${r.proj.length ? `<div class="section-title"><h2>Projeler</h2></div><div class="card"><ul class="list-plain">${r.proj.map((p) => row(p.icon, esc(p.name), hText(p.min))).join("")}</ul></div>` : ""}
+  <div class="section-title"><h2>Haftanı değerlendir</h2>${rv.done ? `<span class="pill green">+20 XP alındı</span>` : `<span class="xp-tag">+20 XP</span>`}</div>
+  <div class="card stack">
+    <label class="f"><span>Bu haftanın en iyi şeyi neydi?</span><input type="text" data-rv="win" value="${esc(rv.win || "")}" placeholder="Örn: Parça 3'ün vokallerini bitirdim"></label>
+    <label class="f"><span>Ne zorladı?</span><input type="text" data-rv="hard" value="${esc(rv.hard || "")}" placeholder="Örn: Gece geç yattım, sabahlar kayboldu"></label>
+    <label class="f"><span>Gelecek hafta tek odağın</span><input type="text" data-rv="focus" value="${esc(rv.focus || "")}" placeholder="Örn: 00:30'dan önce yatmak"></label>
+    <button class="btn block" data-a="rep-save" data-v="${ws}">${rv.done ? "Güncelle" : "Kaydet"}</button></div>
+  <div style="height:12px"></div>`;
+}
+function reportCard() {
+  const day = new Date().getDay(), h = new Date().getHours();
+  if (!((day === 0 && h >= 18) || (day === 1 && h < 14))) return "";
+  const ws = weekStartOf(addDaysK(dkey(), day === 0 ? 0 : -7));
+  if (S.reviews?.[ws]?.done) return "";
+  return `<button class="card row mt accent" data-a="go-report" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px">📊</span><div class="grow"><b class="px-font" style="font-size:16px">Haftan hazır</b><div class="tiny muted">Raporuna bak, 3 soruyla değerlendir · +20 XP</div></div><span class="muted px-font">›</span></button>`;
+}
+function focusOfWeek() {
+  const ws = weekStartOf(dkey()), prevWs = addDaysK(ws, -7);
+  const f = S.reviews?.[prevWs]?.focus;
+  return f ? `<div class="note mt">🎯 Bu haftanın odağı: <b>${esc(f)}</b></div>` : "";
+}
+
 function renderFit() {
   UI.fitTab ||= "spor";
   const tabs = [["spor", "Spor"], ["uyku", "Uyku"], ["ilac", "İlaç"], ["ozgurluk", "Özgürlük"]];
@@ -1994,6 +2112,7 @@ function renderMe() {
   <button class="card row mt" data-a="go-wallet" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">💰</span><div class="grow"><b class="px-font" style="font-size:16px">Cüzdan</b><div class="tiny muted">${S.wallet && (S.wallet.income.length || S.wallet.fixed.length) ? `Bu ay kalan: ${money(monthSummary(S.wallet, dkey()).left)}` : "Gelir, gider, borç, istek listesi"}</div></div><span class="muted px-font">›</span></button>
   <button class="card row mt" data-a="go-garage" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">🏍️</span><div class="grow"><b class="px-font" style="font-size:16px">Garaj</b><div class="tiny muted">${S.garage?.vehicles.length ? (alerts(S.garage, dkey()).length ? `${alerts(S.garage, dkey()).length} hatırlatma var` : `${esc(S.garage.vehicles[0].name)} · ${fmtKm(S.garage.vehicles[0].km)}`) : "Motor bakımı, sigorta, muayene"}</div></div><span class="muted px-font">›</span></button>
   <button class="card row mt" data-a="room-open" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">🏠</span><div class="grow"><b class="px-font" style="font-size:16px">Odam</b><div class="tiny muted">${unlockedItems(S, levelInfo(S.xp).level).length}/${ITEMS.length} eşya${S.pet ? " · " + esc(S.pet.name) : ""}</div></div><span class="muted px-font">›</span></button>
+  <button class="card row mt" data-a="go-report" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">📊</span><div class="grow"><b class="px-font" style="font-size:16px">Haftalık rapor</b><div class="tiny muted">Görev, uyku, spor, ders, para · haftalık değerlendirme</div></div><span class="muted px-font">›</span></button>
   <div class="section-title"><h2>Statlar</h2></div>
   <div class="card">${Object.entries(STATS).map(([k, st2]) => { const L = statLevel(S.statXp[k]); return `<div class="row" style="padding:5px 0"><span class="px-font" style="width:64px;font-size:13px">${st2.label}</span><span class="px-font" style="width:34px;font-size:13px;color:${st2.color}">${L.level}</span><div class="grow"><div class="xpblocks thin">${Array.from({ length: 10 }, (_, i) => `<i style="${i < Math.round(L.pct / 10) ? "background:" + st2.color : ""}"></i>`).join("")}</div></div></div>`; }).join("")}
     <p class="tiny muted" style="margin:8px 0 0">${Object.values(STATS).map((x) => `${x.label}: ${x.desc}`).join(" · ")}</p></div>
@@ -2022,7 +2141,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.10</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.11</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2975,6 +3094,15 @@ const A = {
   },
   "room-open": () => openSheet(roomItemsView, true),
   "room-tog": (el) => { S.roomHide ||= []; const id = el.dataset.id; S.roomHide = S.roomHide.includes(id) ? S.roomHide.filter((x) => x !== id) : [...S.roomHide, id]; save(); rerenderSheet(); render(); },
+  "go-report": () => { UI.repWeek = null; UI.tab = "report"; render(); scrollTo(0, 0); },
+  "rep-wk": (el) => { const n = addDaysK(UI.repWeek, +el.dataset.v); if (n > weekStartOf(dkey())) return; UI.repWeek = n; render(); },
+  "rep-save": (el) => {
+    const ws = el.dataset.v; S.reviews ||= {}; const rv = (S.reviews[ws] ||= {});
+    document.querySelectorAll("[data-rv]").forEach((i) => (rv[i.dataset.rv] = i.value.trim()));
+    if (!rv.win && !rv.hard && !rv.focus) return toast("En az bir soruyu cevapla");
+    if (!rv.done) { rv.done = Date.now(); addStat("ruh", 10); addStat("duzen", 10); grant(20, 10, "Haftayı değerlendirdin"); } else { save(); toast("Güncellendi"); }
+    render();
+  },
   "go-rewards": () => { UI.tab = "rewards"; render(); scrollTo(0, 0); },
   "go-me": () => { UI.tab = "me"; render(); scrollTo(0, 0); },
   quick: () => {
