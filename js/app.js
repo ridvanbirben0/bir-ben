@@ -14,6 +14,7 @@ import { EXP_CATS, INC_CATS, freshWallet, monthKey, tl as money, num, monthSumma
 import { DOC_PRESETS, VTYPES, freshGarage, newVehicle, newItem as newGItem, newDoc, itemState, docState, alerts, consumption, fmtKm } from "./garage.js";
 import { PETS, PET_COLORS, PET_UNLOCK, petSVG, ITEMS, itemSVG, unlockedItems, petMood, moodText, MOOD_LINES } from "./room.js";
 import { GTYPES, DUR, templateFor, totalMin as gTotal, doneMin as gDone, progress as gProgress, spreadDue, feasibility, pace as gPace, nextSteps, urgency, newGoal, daysBetween as gDays, hm as gHm, ms as goalMs, step as goalStepNew } from "./goals.js";
+import { estMin, order as planOrder, buildDay, repairProposal, toMin as toMinP, fmt as fmtP } from "./planner.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -1128,6 +1129,7 @@ function renderOnboarding() {
 
 /* ---------- Bugün ---------- */
 function renderToday() {
+  _plan = null;
   const k = dkey();
   const li = levelInfo(S.xp);
   const st = streakInfo();
@@ -1194,9 +1196,8 @@ function renderToday() {
   ${freeEnsure() && freeCheckinCard()}
   ${todaySchool()}
   ${lifeAlertsCard()}
-  <div class="section-title"><h2>Bugün</h2><span class="small muted"><b class="${doneCount === ds.s && ds.s ? "green" : ""}">${doneCount}</b>/${ds.s}</span></div>
-  ${ds.s ? `<div class="daybar" style="margin:-4px 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}
-  ${sorted.length ? sorted.map((t) => questHtml(t, comp[t.id])).join("") : `<div class="card empty"><div class="e">🗡️</div>Bugün için görev yok.<br><button class="btn sm mt" data-a="add-task">+ Görev ekle</button></div>`}
+  ${planSection()}
+  ${ds.s ? `<div class="row between tiny muted" style="margin:10px 2px 4px"><span>Bugün</span><b class="${doneCount === ds.s ? "green" : ""}">${doneCount}/${ds.s}</b></div><div class="daybar" style="margin:0 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}
   ${(() => { const due = S.chores.filter((c) => choreState(c).status !== "ok"); return due.length ? `<div class="section-title"><h2>Sorumluluklar</h2><span class="small muted">${due.length}</span></div>${due.map((c) => choreRow(c, true)).join("")}` : ""; })()}
   ${sosButton()}
   <div class="row mt">
@@ -1204,14 +1205,14 @@ function renderToday() {
     <button class="btn ghost grow" data-a="add-task">＋ Görev</button>
   </div>`;
 }
-function questHtml(t, xpGiven) {
+function questHtml(t, xpGiven, opt = {}) {
   const done = xpGiven !== undefined;
   const tx = taskXp(t);
   const xp = done ? xpGiven : tx.xp;
   return `<div class="quest ${done ? "done" : ""}" data-a="toggle" data-id="${t.id}">
     <div class="bar" style="background:${CATS[t.cat]?.color}"></div>
-    <div class="ic">${t.icon || CATS[t.cat]?.icon}</div>
-    <div class="grow"><div class="t">${esc(t.title)}</div>
+    <div class="ic">${opt.num ? `<span class="qnum">${opt.num}</span>` : t.icon || CATS[t.cat]?.icon}</div>
+    <div class="grow"><div class="t">${opt.num ? `${t.icon || ""} ` : ""}${esc(t.title)}</div>${opt.why && !done ? `<div class="why">${esc(opt.why)}</div>` : ""}
       <div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${t.overdue ? `<span class="red">Gecikti</span>` : ""}<span class="xp-tag">+${xp} XP</span>${!done && tx.tags.length ? `<span class="tiny" style="color:var(--info)">${tx.tags.map((x) => x.split(" ")[0]).join(" · ")}</span>` : ""}</div></div>
     <div class="check">${done ? "✓" : ""}</div></div>`;
 }
@@ -1254,6 +1255,8 @@ function taskForm() {
   <label class="f"><span>Kategori</span><div class="seg grid4">${Object.entries(CATS).map(([k, c]) => `<button data-a="seg" data-k="cat" data-v="${k}" class="${F.cat === k ? "on" : ""}">${c.icon} ${c.label}</button>`).join("")}</div></label>
   ${activeGoals().length ? `<label class="f"><span>Bir hedefine hizmet ediyor mu? (×1.25 XP)</span>${seg("goal", [["", "Hayır"], ...activeGoals().map((g) => [g.id, g.title.length > 30 ? g.title.slice(0, 29) + "…" : g.title])], F.goal || "")}</label>` : ""}
   <label class="f"><span>Zorluk</span>${seg("diff", Object.entries(DIFFS).map(([k, d]) => [k, `${d.label} · ${d.xp}`]), F.diff)}</label>
+  <label class="f"><span>Ne kadar sürer? (planlayıcı için)</span>${seg("min", [["", "Zorluğa göre"], ["15", "15 dk"], ["30", "30 dk"], ["60", "1 sa"], ["90", "1,5 sa"], ["120", "2 sa"], ["180", "3 sa"]], F.min ? String(F.min) : "")}</label>
+  <label class="f"><span>Önemli mi?</span>${seg("imp", [["", "Normal"], ["1", "⭐ Önemli"]], F.imp ? "1" : "")}</label>
   ${F.type === "range" ? `<div class="note mt">Sınav hazırlık görevi: ${fmtShort(F.from)} – ${fmtShort(F.to)} arası her gün. Tarihleri sınavdan değiştirebilirsin.</div>` : `<label class="f"><span>Tekrar</span>${seg("type", [["daily", "Her gün"], ["weekly", "Belirli günler"], ["once", "Tek sefer"]], F.type)}</label>`}
   ${F.type === "weekly" ? `<label class="f"><span>Günler</span>${daysSeg("days", F.days)}</label>` : ""}
   ${F.type === "once" ? `<label class="f"><span>Tarih</span>${inp("date", "date")}</label>` : ""}
@@ -2029,6 +2032,110 @@ function syncHabitTask(g) {
 const STAT_ICON = { zihin: "🧠", beden: "💪", odak: "🎯", zanaat: "🛠️", ruh: "🌿", duzen: "🧹", irade: "🛡️" };
 const CAT_OF_STAT = { zihin: "ders", beden: "spor", odak: "kisisel", zanaat: "proje", ruh: "kisisel", duzen: "ev", irade: "kisisel" };
 
+/* ---------- Günlük planlayıcı ---------- */
+function planItems(k = dkey()) {
+  const comp = S.completions[k] || {};
+  const items = [];
+  for (const t of todaysTasks(k)) {
+    if (comp[t.id] !== undefined) continue;
+    const g = t.goal && goalById(t.goal);
+    let kind = t.type === "once" ? "once" : t.type === "range" ? "range" : "recurring", dl = null;
+    if (t.type === "once") dl = { date: t.date || k, label: "" };
+    if (t.type === "range") dl = { date: addDaysK(t.to, 1), label: t.examId ? "Sınav" : "Bitiş" };
+    if (t.goalStep) { const f = findStep(t.goalStep); const d = [f?.m.due, f?.g.deadline].filter(Boolean).sort()[0]; if (d) dl = { date: d, label: f.g.title }; }
+    if (kind === "recurring") dl = { date: k, label: "" };
+    items.push({ t, kind, dl, goalTitle: g ? g.title : "" });
+  }
+  const p = S.fitness.program;
+  if (p && isTrainingDay(k) && !sessionOn(k) && !S.fitness.active) {
+    const w = p.workouts[p.next % p.workouts.length];
+    items.push({ t: { id: "__workout", title: `Antrenman: ${w.name}`, icon: "🏋️", diff: 3, min: p.minutes || 45, cat: "spor" }, kind: "workout", dl: { date: k, label: "" } });
+  }
+  return items;
+}
+function dayWindow(k = dkey()) {
+  const wake = toMinP(targetWake()) ?? 480;
+  let bed = toMinP(targetBed() || "00:00");
+  if (bed <= wake) bed += 1440;
+  let from = wake;
+  if (k === dkey()) { const n = new Date(); const now = n.getHours() * 60 + n.getMinutes(); const adj = now < 240 ? now + 1440 : now; from = Math.max(wake, Math.ceil(adj / 5) * 5); }
+  return { from, to: bed - 30 };
+}
+function dayBusy(k = dkey()) {
+  const busy = [];
+  for (const x of classesOn(S.school, k)) if (x.course.attend !== false) busy.push({ s: toMinP(x.slot.s), e: toMinP(x.slot.e), label: x.course.code || x.course.name, kind: "ders", icon: "📚" });
+  for (const e of S.school?.exams || []) if (e.date === k && e.time) { const c = S.school.courses.find((x) => x.id === e.courseId); busy.push({ s: toMinP(e.time), e: toMinP(e.time) + 120, label: `${c ? c.code || c.name : ""} sınavı`, kind: "sinav", icon: "📝" }); }
+  return busy;
+}
+let _plan = null;
+function todayPlan() {
+  const k = dkey(), stamp = k + "|" + new Date().getHours() + "|" + JSON.stringify(S.completions[k] || {}) + S.tasks.length;
+  if (_plan?.stamp === stamp) return _plan;
+  const sorted = planOrder(planItems(k), k);
+  const pk = PEAK_WINDOWS[S.me?.peak] || null;
+  const day = buildDay(sorted, { busy: dayBusy(k), ...dayWindow(k), peak: pk ? [pk[0] * 60, pk[1] * 60] : null });
+  _plan = { stamp, sorted, day };
+  return _plan;
+}
+const topReason = (x) => (x.reasons[0] ? `${x.reasons[0].ic} ${x.reasons[0].txt.replace(/^Hedefine hizmet ediyor: /, "")}` : "");
+function planSection() {
+  const k = dkey(), comp = S.completions[k] || {};
+  const plan = todayPlan();
+  const mode = S.prefs.planMode || "sira";
+  const done = todaysTasks(k).filter((t) => comp[t.id] !== undefined);
+  const over = plan.day.need > plan.day.avail && plan.sorted.length;
+  const overdue = plan.sorted.filter((x) => x.overdue && x.kind === "once").length;
+  const head = `<div class="section-title"><h2>Bugün</h2><div class="row" style="gap:6px"><div class="seg tabs mini">${[["sira", "Sıra"], ["saat", "Saat"]].map(([v, l]) => `<button data-a="plan-mode" data-v="${v}" class="${mode === v ? "on" : ""}">${l}</button>`).join("")}</div>${plan.sorted.length > 1 ? `<button class="btn sm ghost" data-a="plan-why" style="padding:6px 10px">Neden?</button>` : ""}</div></div>`;
+  const warn = (overdue && !S.repairSeen?.[k]) || over
+    ? `<div class="card mt warnbox"><div class="row"><div class="grow"><b>${overdue ? `Önceki günlerden ${overdue} iş kaldı` : "Bugün sığmıyor"}</b><div class="tiny muted">${over ? `~${hmGoal(plan.day.need)} iş var, boş vaktin ~${hmGoal(plan.day.avail)}. ` : ""}Hangisi hangi güne kaysın, birlikte bakalım.</div></div><button class="btn sm" data-a="plan-repair">Planı düzenle</button></div></div>` : "";
+  if (mode === "saat") {
+    const rows = plan.day.blocks.map((b) => {
+      const time = `<div class="tl-time">${fmtP(b.s)}<br><span>${fmtP(b.e)}</span></div>`;
+      if (b.busy) return `<div class="tl-row">${time}<div class="tl-busy grow">${b.busy.icon} ${esc(b.busy.label)}</div></div>`;
+      if (b.it.kind === "workout") return `<div class="tl-row">${time}<div class="grow"><div class="quest" data-a="start-workout"><div class="bar" style="background:var(--ok)"></div><div class="ic">🏋️</div><div class="grow"><div class="t">${esc(b.it.t.title)}</div><div class="meta"><span>⏱ ${hmGoal(b.it.min)}</span></div></div><span class="btn sm gold">Başla</span></div></div></div>`;
+      return `<div class="tl-row">${time}<div class="grow">${questHtml(b.it.t, undefined, { why: topReason(b.it) })}</div></div>`;
+    });
+    // boşluklar
+    const gaps = plan.day.gaps.filter((g) => g.e - g.s >= 30).map((g) => ({ s: g.s, html: `<div class="tl-row tl-gap"><div class="tl-time">${fmtP(g.s)}</div><div class="grow tiny muted">☕ boş · ${hmGoal(g.e - g.s)}</div></div>` }));
+    const all = [...plan.day.blocks.map((b, i) => ({ s: b.s, html: rows[i] })), ...gaps].sort((a, b) => a.s - b.s).map((x) => x.html).join("");
+    return `${head}${warn}<div class="timeline">${all || `<div class="card small muted">Bugün planlanacak bir şey kalmadı.</div>`}</div>
+      ${plan.day.unplaced.length ? `<div class="section-title"><h2>Sığmayanlar</h2><span class="tiny muted">${plan.day.unplaced.length}</span></div>${plan.day.unplaced.map((x) => (x.kind === "workout" ? "" : questHtml(x.t, undefined, { why: topReason(x) }))).join("")}` : ""}
+      ${done.map((t) => questHtml(t, comp[t.id])).join("")}`;
+  }
+  const open = plan.sorted.filter((x) => x.kind !== "workout");
+  return `${head}${warn}${open.map((x, i) => questHtml(x.t, undefined, { num: i + 1, why: topReason(x) })).join("")}${done.map((t) => questHtml(t, comp[t.id])).join("")}
+    ${!open.length && !done.length ? `<div class="card empty"><div class="e">🗡️</div>Bugün için görev yok.<br><button class="btn sm mt" data-a="add-task">+ Görev ekle</button></div>` : ""}`;
+}
+function planWhyView() {
+  const plan = todayPlan();
+  const max = Math.max(...plan.sorted.map((x) => x.score), 1);
+  return `<div class="row between"><h2>Neden bu sırada?</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Sıra: önce gecikmiş işler, sonra <b>(önem + son tarih yakınlığı) ÷ süre</b> puanı yüksek olanlar. Kısa ve acil işler öne, uzun işler enerjinin yüksek olduğu saate gider.</p>
+  ${plan.sorted.map((x, i) => `<div class="card mt"><div class="row between"><b>${i + 1}. ${esc(x.t.title)}</b><span class="tiny muted">${hmGoal(x.min)}</span></div>
+    <div class="progress-mini mt"><div style="width:${Math.round((x.score / max) * 100)}%"></div></div>
+    <ul class="list-plain small" style="margin-top:8px">${x.reasons.length ? x.reasons.map((r) => `<li>${r.ic} ${esc(r.txt)}</li>`).join("") : `<li class="muted">Özel bir aciliyeti yok; boşluğa göre yerleşti.</li>`}</ul></div>`).join("")}
+  <p class="tiny muted mt">Bir görevi "⭐ Önemli" yapmak ya da süresini girmek sırayı değiştirir (görevi düzenle).</p><div style="height:12px"></div>`;
+}
+function repairView() {
+  const k = dkey(), cap = +(F.dayCap || S.prefs.dayCap || 180);
+  const plan = todayPlan();
+  const movable = plan.sorted.filter((x) => x.kind === "once");
+  const fixedToday = plan.sorted.filter((x) => x.kind !== "once").reduce((a, x) => a + x.min, 0);
+  const todayFree = Math.max(0, plan.day.freeMin + plan.day.need - plan.day.unplaced.reduce((a, x) => a + x.min, 0) - fixedToday);
+  const usedFor = (d) => (d === k ? 0 : S.tasks.filter((t) => !t.deletedAt && t.type === "once" && t.date === d && !t.doneAt).reduce((a, t) => a + estMin(t), 0));
+  const capFor = (d) => (d === k ? Math.min(todayFree, cap) : cap);
+  F.moves = repairProposal(movable, k, capFor, usedFor);
+  const label = (d) => (d === k ? "Bugün" : d === addDaysK(k, 1) ? "Yarın" : fmtDate(d).split(" ").slice(0, 3).join(" "));
+  return `<div class="row between"><h2>Planı düzenle</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Önerim aşağıda. Onaylamadan hiçbir şey değişmez. Sıra yine önem ve son tarihe göre; hiçbir iş son tarihinden sonraya atılmaz.</p>
+  <label class="f"><span>Bir günde bu tür işlere ne kadar ayırabilirsin?</span>${seg("dayCap", [["60", "1 sa"], ["120", "2 sa"], ["180", "3 sa"], ["240", "4 sa"], ["360", "6 sa"]], String(cap))}</label>
+  <div class="card mt"><ul class="list-plain">${F.moves.map((mv) => `<li class="row between small"><span><b>${esc(mv.x.t.title)}</b><br><span class="muted">${hmGoal(mv.x.min)}${mv.x.dl && mv.x.dl.label ? ` · ${esc(mv.x.dl.label)}` : ""}</span></span>
+    <span class="right"><b class="${mv.to === k ? "" : "cyan"}">${label(mv.to)}</b>${mv.tight ? `<br><span class="tiny" style="color:var(--warn)">son tarihine sıkışık</span>` : ""}</span></li>`).join("") || `<li class="muted small">Kaydırılacak tek seferlik iş yok.</li>`}</ul></div>
+  <p class="tiny muted mt">Tekrar eden görevler (her gün / belirli günler) ve sınav hazırlıkları kaydırılmaz; bunlar kendi günlerinde kalır.</p>
+  <button class="btn block mt2" data-a="repair-apply">Onayla</button>
+  <button class="btn ghost block mt" data-a="repair-skip">Bugün böyle kalsın</button><div style="height:12px"></div>`;
+}
+
 function renderFit() {
   UI.fitTab ||= "spor";
   const tabs = [["spor", "Spor"], ["uyku", "Uyku"], ["ilac", "İlaç"], ["ozgurluk", "Özgürlük"]];
@@ -2300,7 +2407,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.12</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.13</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2421,7 +2528,7 @@ const A = {
   "save-task": () => {
     if (!String(F.title || "").trim()) return toast("Görev adı yaz");
     if (F.type === "weekly" && !F.days.length) return toast("En az bir gün seç");
-    const data = { title: cap(F.title), icon: F.icon, cat: F.cat, diff: +F.diff, type: F.type, days: F.type === "weekly" ? F.days : [], date: F.type === "once" ? F.date || dkey() : null, time: F.time || "", goal: F.goal || null, project: F.project || null };
+    const data = { title: cap(F.title), icon: F.icon, cat: F.cat, diff: +F.diff, type: F.type, days: F.type === "weekly" ? F.days : [], date: F.type === "once" ? F.date || dkey() : null, time: F.time || "", goal: F.goal || null, project: F.project || null, min: +F.min || 0, imp: F.imp === "1" || F.imp === true };
     if (F.type === "range") { data.from = F.from; data.to = F.to; data.examId = F.examId; }
     if (F.id) Object.assign(S.tasks.find((x) => x.id === F.id), data);
     else S.tasks.push({ id: uid(), createdAt: dkey(), ...data });
@@ -2876,6 +2983,16 @@ const A = {
     if (!el.dataset.quick && !confirm(`"${t.title}" ${k === dkey() ? "bugün" : fmtDate(k).split(" ").slice(0, 2).join(" ")} için geri alınsın mı?\n−${S.completions[k][id]} XP`)) return;
     toggleTask(id, k);
   },
+  "plan-mode": (el) => { S.prefs.planMode = el.dataset.v; save(); render(); },
+  "plan-why": () => openSheet(planWhyView, true),
+  "plan-repair": () => { F = { dayCap: String(S.prefs.dayCap || 180) }; openSheet(repairView, true); },
+  "repair-apply": () => {
+    const k = dkey(); let n = 0;
+    for (const mv of F.moves || []) { const t = S.tasks.find((x) => x.id === mv.x.t.id); if (t && t.date !== mv.to) { t.date = mv.to; n++; } }
+    S.prefs.dayCap = +F.dayCap || 180; S.repairSeen ||= {}; S.repairSeen[k] = 1; _plan = null;
+    closeSheet(); save(); render(); toast(n ? `${n} iş yeni günlerine taşındı` : "Plan aynı kaldı");
+  },
+  "repair-skip": () => { S.repairSeen ||= {}; S.repairSeen[dkey()] = 1; _plan = null; closeSheet(); save(); render(); },
   ptab: (el) => { UI.planTab = el.dataset.v; render(); },
   "go-goals": () => { UI.tab = "tasks"; UI.planTab = "hedef"; closeSheet(); render(); scrollTo(0, 0); },
   "goal-new": () => { F = { gp: 0, title: "", type: "genel", stat: "zihin", outcome: "", deadline: addDaysK(dkey(), 90), weeklyMin: "180", days: [], tracks: "4", project: "", topics: "", features: "", parts: "", time: "" }; openSheet(goalWizard, true); },
