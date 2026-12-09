@@ -2007,7 +2007,7 @@ function goalView() {
     ${m.steps.map((s) => { const inToday = todayTasks.some((t) => t.goalStep === s.id); return `<div class="quest ${s.done ? "done" : ""}" data-a="gstep" data-m="${m.id}" data-id="${s.id}"><div class="grow"><div class="t">${esc(s.title)}</div><div class="meta"><span>⏱ ${hmGoal(s.min)}</span>${s.done ? `<span>${fmtShort(dkey(new Date(s.done)))}</span>` : `<span class="xp-tag">+${stepXp(s.min)} XP</span>`}</div></div>
       ${s.done ? `<div class="check">✓</div>` : inToday ? `<span class="pill green">Bugünde</span>` : `<button class="btn sm ghost" data-a="gstep-today" data-m="${m.id}" data-id="${s.id}" style="white-space:nowrap">＋ Bugün</button>`}</div>`; }).join("")}`; }).join("")}
   ${g.status !== "taslak" ? `<div class="row mt2"><button class="btn ghost grow" data-a="goal-status" data-v="${g.status === "aktif" ? "durdu" : "aktif"}">${g.status === "aktif" ? "Durdur" : "Devam ettir"}</button>${g.status !== "bitti" ? `<button class="btn ghost grow" data-a="goal-status" data-v="bitti">Tamamlandı 🏁</button>` : ""}</div>` : ""}
-  <button class="btn danger block mt" data-a="goal-del">Hedefi sil</button><div style="height:16px"></div>`;
+  <button class="btn danger block mt" data-a="del-goal">Hedefi sil</button><div style="height:16px"></div>`;
 }
 // Bugün: hedeflerden sıradaki adım önerisi (planlayıcı gelene kadar)
 function goalSuggestCard() {
@@ -2331,6 +2331,18 @@ function startChecklist() {
     <button class="btn ghost sm block mt" data-a="tour-start">📖 Uygulamayı tanı (1 dk)</button></div>`;
 }
 
+
+function delChoiceView() {
+  const isTask = F.delKind === "task";
+  const t = isTask ? S.tasks.find((x) => x.id === F.id) : goalById(F.id);
+  const created = t.createdAt || dkey();
+  const recurring = isTask ? t.type !== "once" : t.type === "aliskanlik";
+  return `<div class="row between"><h2>${isTask ? "Görevi sil" : "Hedefi sil"}</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small"><b>${esc(t.title)}</b><br><span class="muted">${fmtDate(created)} tarihinde eklendi</span></p>
+  <button class="btn block mt2 opt ghost" data-a="del-do" data-v="today"><b>Bugünden itibaren kaldır</b><br><span class="small muted">Geçmiş günlerdeki kayıtları kalır${recurring ? "; yapmadığın günler istatistikte kaçırılmış sayılmaya devam eder" : ""}.</span></button>
+  <button class="btn block mt opt ghost" data-a="del-do" data-v="all" style="border-color:var(--warn)"><b>Hiç eklenmemiş gibi sil</b><br><span class="small muted">Eklendiği ${fmtDate(created).split(" ").slice(0, 2).join(" ")} gününden beri her yerden kalkar: kaçırılan günler, seri ve rapor yeniden hesaplanır. Kazandığın XP ve altın kalır.</span></button>
+  <p class="tiny muted mt">Geçmişte bu görev yüzünden düşen altın cezaları geri gelmez.</p><div style="height:12px"></div>`;
+}
 function renderFit() {
   UI.fitTab ||= "spor";
   const tabs = [["spor", "Spor"], ["uyku", "Uyku"], ["ilac", "İlaç"], ["ozgurluk", "Özgürlük"]];
@@ -2603,7 +2615,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.15</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.16</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2733,12 +2745,23 @@ const A = {
     save(); closeSheet(); render(); toast(F.id ? "Kaydedildi" : "Görev eklendi 🗡️");
     if (back && projById(back)) { F = { pid: back }; openSheet(projView, true); }
   },
-  "del-task": () => {
-    if (!confirm("Bu görev silinsin mi? Geçmiş kayıtların korunur.")) return;
-    const t = S.tasks.find((x) => x.id === F.id);
-    t.deletedAt = dkey();
-    if (t.createdAt === dkey()) S.tasks = S.tasks.filter((x) => x.id !== F.id);
-    save(); closeSheet(); render();
+  "del-task": () => { const t = S.tasks.find((x) => x.id === F.id); F = { delKind: "task", id: t.id, back: F }; openSheet(delChoiceView); },
+  "del-goal": () => { const g = goalById(F.gid); F = { delKind: "goal", id: g.id, back: F }; openSheet(delChoiceView); },
+  "del-do": (el) => {
+    const all = el.dataset.v === "all", today = dkey();
+    const kill = (t) => { if (!t) return; t.deletedAt = all ? t.createdAt || today : today; if (t.createdAt === today) S.tasks = S.tasks.filter((x) => x.id !== t.id); };
+    let msg = "";
+    if (F.delKind === "task") { const t = S.tasks.find((x) => x.id === F.id); kill(t); msg = all ? "Görev geçmişiyle birlikte silindi" : "Görev bugünden itibaren kaldırıldı"; }
+    else {
+      const g = goalById(F.id);
+      S.tasks.filter((t) => t.goal === g.id && !t.deletedAt && (t.goalStep || t.id === g.taskId)).forEach(kill);
+      S.tasks.forEach((t) => { if (t.goal === g.id) t.goal = null; });
+      S.goals = S.goals.filter((x) => x.id !== g.id);
+      msg = "Hedef silindi";
+    }
+    _streak = null; S.stats.perfectDates ||= {};
+    if (all) for (const k of Object.keys(S.stats.perfectDates)) { const d = dayStat(k); if (!(d.s && d.d >= d.s)) { delete S.stats.perfectDates[k]; S.stats.perfectDays = Math.max(0, (S.stats.perfectDays || 0) - 1); } }
+    save(); closeSheet(); render(); toast(msg);
   },
   /* odak */
   "focus-open": () => {

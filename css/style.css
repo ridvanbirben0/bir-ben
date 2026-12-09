@@ -445,3 +445,4 @@ textarea{width:100%;background:var(--field);color:var(--ink);border:2px solid va
 #tour .tour-card{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);max-width:520px;margin:0 auto;background:var(--surf);border:2px solid var(--acc);padding:14px 16px;box-shadow:var(--shadow);color:var(--ink)}
 #tour .tour-card.top{bottom:auto;top:calc(env(safe-area-inset-top,0px) + 16px)}
 .tour-skip{background:none;border:0;color:var(--muted);font:inherit;font-size:13px;text-decoration:underline;padding:4px}
+.btn.opt{display:block;padding:12px 14px}.btn.opt b{font-size:15.5px}.btn.opt .small{display:block;margin-top:4px;font-weight:500}
