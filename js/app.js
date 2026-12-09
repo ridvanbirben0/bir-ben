@@ -218,6 +218,7 @@ const titleOf = (l) => TITLES[Math.min(TITLES.length - 1, Math.floor((l - 1) / 5
 /* ---------------- Takvim & seri ---------------- */
 function scheduledOn(t, k) {
   if (t.deletedAt && t.deletedAt <= k) return false;
+  if (S.skips?.[k]?.[t.id]) return false;
   if (t.createdAt > k) return false;
   if (t.type === "daily") return true;
   if (t.type === "weekly") return (t.days || []).includes(wday(k));
@@ -1210,7 +1211,7 @@ function renderToday() {
   ${sosButton()}
   <div class="row mt">
     <button class="btn ghost grow" data-a="focus-open">Odak modu</button>
-    <button class="btn ghost grow" data-a="add-task">＋ Görev</button>
+    <button class="btn ghost grow" data-a="add-task" data-v="repeat">＋ Tekrar eden görev</button>
   </div>`;
 }
 function questHtml(t, xpGiven, opt = {}) {
@@ -1222,7 +1223,7 @@ function questHtml(t, xpGiven, opt = {}) {
     <div class="ic">${opt.num ? `<span class="qnum">${opt.num}</span>` : t.icon || CATS[t.cat]?.icon}</div>
     <div class="grow"><div class="t">${opt.num ? `${t.icon || ""} ` : ""}${esc(t.title)}</div>${opt.why && !done ? `<div class="why">${esc(opt.why)}</div>` : ""}
       <div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${t.overdue ? `<span class="red">Gecikti</span>` : ""}<span class="xp-tag">+${xp} XP</span>${!done && tx.tags.length ? `<span class="tiny" style="color:var(--info)">${tx.tags.map((x) => x.split(" ")[0]).join(" · ")}</span>` : ""}</div></div>
-    <div class="check">${done ? "✓" : ""}</div></div>`;
+    ${opt.menu && !done ? `<button class="qmenu" data-a="task-menu" data-id="${t.id}" aria-label="Seçenekler">⋯</button>` : ""}<div class="check">${done ? "✓" : ""}</div></div>`;
 }
 const focusXp = (min) => Math.round(min * 0.6);
 
@@ -1265,7 +1266,7 @@ function taskForm() {
   <label class="f"><span>Zorluk</span>${seg("diff", Object.entries(DIFFS).map(([k, d]) => [k, `${d.label} · ${d.xp}`]), F.diff)}</label>
   <label class="f"><span>Ne kadar sürer? (planlayıcı için)</span>${seg("min", [["", "Zorluğa göre"], ["15", "15 dk"], ["30", "30 dk"], ["60", "1 sa"], ["90", "1,5 sa"], ["120", "2 sa"], ["180", "3 sa"]], F.min ? String(F.min) : "")}</label>
   <label class="f"><span>Önemli mi?</span>${seg("imp", [["", "Normal"], ["1", "⭐ Önemli"]], F.imp ? "1" : "")}</label>
-  ${F.type === "range" ? `<div class="note mt">Sınav hazırlık görevi: ${fmtShort(F.from)} – ${fmtShort(F.to)} arası her gün. Tarihleri sınavdan değiştirebilirsin.</div>` : `<label class="f"><span>Tekrar</span>${seg("type", [["daily", "Her gün"], ["weekly", "Belirli günler"], ["once", "Tek sefer"]], F.type)}</label>`}
+  ${F.type === "range" ? `<div class="note mt">Sınav hazırlık görevi: ${fmtShort(F.from)} – ${fmtShort(F.to)} arası her gün. Tarihleri sınavdan değiştirebilirsin.</div>` : `<label class="f"><span>Tekrar</span>${seg("type", [["once", "Tek sefer"], ["daily", "Her gün"], ["weekly", "Belirli günler"]], F.type)}</label>`}
   ${F.type === "weekly" ? `<label class="f"><span>Günler</span>${daysSeg("days", F.days)}</label>` : ""}
   ${F.type === "once" ? `<label class="f"><span>Tarih</span>${inp("date", "date")}</label>` : ""}
   <label class="f"><span>Saat (isteğe bağlı)</span>${inp("time", "time")}</label>
@@ -2117,18 +2118,20 @@ function planSection() {
       const time = `<div class="tl-time">${fmtP(b.s)}<br><span>${fmtP(b.e)}</span></div>`;
       if (b.busy) return `<div class="tl-row">${time}<div class="tl-busy grow">${b.busy.icon} ${esc(b.busy.label)}</div></div>`;
       if (b.it.kind === "workout") return `<div class="tl-row">${time}<div class="grow"><div class="quest" data-a="start-workout"><div class="bar" style="background:var(--ok)"></div><div class="ic">🏋️</div><div class="grow"><div class="t">${esc(b.it.t.title)}</div><div class="meta"><span>⏱ ${hmGoal(b.it.min)}</span></div></div><span class="btn sm gold">Başla</span></div></div></div>`;
-      return `<div class="tl-row">${time}<div class="grow">${questHtml(b.it.t, undefined, { why: topReason(b.it) })}</div></div>`;
+      return `<div class="tl-row">${time}<div class="grow">${questHtml(b.it.t, undefined, { why: topReason(b.it), menu: true })}</div></div>`;
     });
     // boşluklar
     const gaps = plan.day.gaps.filter((g) => g.e - g.s >= 30).map((g) => ({ s: g.s, html: `<div class="tl-row tl-gap"><div class="tl-time">${fmtP(g.s)}</div><div class="grow tiny muted">☕ boş · ${hmGoal(g.e - g.s)}</div></div>` }));
     const all = [...plan.day.blocks.map((b, i) => ({ s: b.s, html: rows[i] })), ...gaps].sort((a, b) => a.s - b.s).map((x) => x.html).join("");
     return `${head}${warn}<div class="timeline">${all || `<div class="card small muted">Bugün planlanacak bir şey kalmadı.</div>`}</div>
       ${plan.day.unplaced.length ? `<div class="section-title"><h2>Sığmayanlar</h2><span class="tiny muted">${plan.day.unplaced.length}</span></div>${plan.day.unplaced.map((x) => (x.kind === "workout" ? "" : questHtml(x.t, undefined, { why: topReason(x) }))).join("")}` : ""}
-      ${done.map((t) => questHtml(t, comp[t.id])).join("")}`;
+      ${done.map((t) => questHtml(t, comp[t.id])).join("")}
+      <div class="row mt"><button class="btn ghost sm grow" data-a="add-task">＋ Bugüne ekle</button><button class="btn ghost sm grow" data-a="text-plan">✍️ Yazarak ekle</button></div>`;
   }
   const open = plan.sorted.filter((x) => x.kind !== "workout");
-  return `${head}${warn}${open.map((x, i) => questHtml(x.t, undefined, { num: i + 1, why: topReason(x) })).join("")}${done.map((t) => questHtml(t, comp[t.id])).join("")}
-    ${!open.length && !done.length ? `<div class="card empty"><div class="e">🗡️</div>Bugün için görev yok.<br><button class="btn sm mt" data-a="add-task">+ Görev ekle</button></div>` : ""}`;
+  return `${head}${warn}${open.map((x, i) => questHtml(x.t, undefined, { num: i + 1, why: topReason(x), menu: true })).join("")}${done.map((t) => questHtml(t, comp[t.id])).join("")}
+    ${!open.length && !done.length ? `<div class="card empty"><div class="e">🗡️</div>Bugün için görev yok.</div>` : ""}
+    <div class="row mt"><button class="btn ghost sm grow" data-a="add-task">＋ Bugüne ekle</button><button class="btn ghost sm grow" data-a="text-plan">✍️ Yazarak ekle</button></div>`;
 }
 function planWhyView() {
   const plan = todayPlan();
@@ -2427,6 +2430,19 @@ function hookDiag() {
     <div class="label mt">Son gelen olaylar</div>${log.length ? `<ul class="list-plain small" style="margin-top:4px">${log.map((e) => `<li class="row between"><span>${names[e.k] || (e.k.startsWith("run:") ? "🏃 Koşu " + e.k.slice(4) + " km" : e.k)}</span><span class="muted">${fmtShort(dkey(new Date(e.at)))} ${hm(new Date(e.at))}</span></li>`).join("")}</ul>`
       : `<p class="tiny muted" style="margin:4px 0 0">Henüz bir olay gelmedi. Kestirme çalıştıktan sonra uygulamayı açtığında burada görünür (en geç 1 dk).</p>`}</div>`;
 }
+
+function taskMenuView() {
+  const t = S.tasks.find((x) => x.id === F.mid); if (!t) return "";
+  const rep = t.type !== "once";
+  return `<div class="row between"><h2 style="font-size:18px">${esc(t.title)}</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">${rep ? (t.type === "daily" ? "Her gün tekrar ediyor" : t.type === "weekly" ? "Belirli günlerde tekrar ediyor" : "Sınav hazırlığı") : "Tek seferlik"}</p>
+  <div class="stack mt">
+    ${rep ? `<button class="btn opt ghost block" data-a="task-skip"><b>⏭ Bugünlük atla</b><span class="small muted">Sadece bugün listeden kalkar, kaçırılmış sayılmaz. Yarın yine gelir.</span></button>`
+      : `<button class="btn opt ghost block" data-a="task-later" data-v="1"><b>📅 Yarına ertele</b><span class="small muted">${t.due ? `Son tarihi ${fmtShort(t.due)} değişmez.` : "Yarının listesine geçer."}</span></button>`}
+    <button class="btn opt ghost block" data-a="edit-task" data-id="${t.id}"><b>✏️ Düzenle</b><span class="small muted">Adı, günleri, saati, süresi, önemi…</span></button>
+    <button class="btn opt ghost block" data-a="task-del-quick" style="border-color:var(--warn)"><b>🗑 Sil</b><span class="small muted">${rep ? "Tamamen kaldır (bugünden itibaren ya da hiç eklenmemiş gibi)." : "Görevi sil."}</span></button>
+  </div><div style="height:12px"></div>`;
+}
 function renderFit() {
   UI.fitTab ||= "spor";
   const tabs = [["spor", "Spor"], ["uyku", "Uyku"], ["ilac", "İlaç"], ["ozgurluk", "Özgürlük"]];
@@ -2699,7 +2715,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.17</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.18</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2818,7 +2834,7 @@ const A = {
   },
   /* görevler */
   toggle: (el) => toggleTask(el.dataset.id),
-  "add-task": () => { F = { title: "", icon: "🎯", cat: "kisisel", diff: "2", type: "daily", days: [], date: dkey(), time: "" }; openSheet(taskForm); },
+  "add-task": (el) => { F = { title: "", icon: "🎯", cat: "kisisel", diff: "2", type: el?.dataset?.v === "repeat" ? "daily" : "once", days: [], date: dkey(), time: "" }; openSheet(taskForm); },
   "edit-task": (el) => { const t = S.tasks.find((x) => x.id === el.dataset.id); F = { ...t, diff: String(t.diff), days: [...(t.days || [])] }; openSheet(taskForm); },
   "save-task": () => {
     if (!String(F.title || "").trim()) return toast("Görev adı yaz");
@@ -2831,6 +2847,10 @@ const A = {
     save(); closeSheet(); render(); toast(F.id ? "Kaydedildi" : "Görev eklendi 🗡️");
     if (back && projById(back)) { F = { pid: back }; openSheet(projView, true); }
   },
+  "task-menu": (el) => { F = { mid: el.dataset.id }; openSheet(taskMenuView); },
+  "task-skip": () => { const k = dkey(); S.skips ||= {}; (S.skips[k] ||= {})[F.mid] = 1; _streak = null; closeSheet(); save(); render(); toast("Bugünlük atlandı ⏭"); },
+  "task-later": () => { const t = S.tasks.find((x) => x.id === F.mid); t.date = addDaysK(dkey(), 1); closeSheet(); save(); render(); toast("Yarına ertelendi 📅"); },
+  "task-del-quick": () => { F = { delKind: "task", id: F.mid }; openSheet(delChoiceView); },
   "del-task": () => { const t = S.tasks.find((x) => x.id === F.id); F = { delKind: "task", id: t.id, back: F }; openSheet(delChoiceView); },
   "del-goal": () => { const g = goalById(F.gid); F = { delKind: "goal", id: g.id, back: F }; openSheet(delChoiceView); },
   "del-do": (el) => {

@@ -446,3 +446,6 @@ textarea{width:100%;background:var(--field);color:var(--ink);border:2px solid va
 #tour .tour-card.top{bottom:auto;top:calc(env(safe-area-inset-top,0px) + 16px)}
 .tour-skip{background:none;border:0;color:var(--muted);font:inherit;font-size:13px;text-decoration:underline;padding:4px}
 .btn.opt{display:block;padding:12px 14px}.btn.opt b{font-size:15.5px}.btn.opt .small{display:block;margin-top:4px;font-weight:500}
+
+.quest .qmenu{flex:none;background:none;border:0;color:var(--muted);font-size:22px;font-weight:700;padding:4px 8px;margin-right:2px;line-height:1;cursor:pointer}
+.btn.opt span.small{display:block;margin-top:4px;font-weight:500}
