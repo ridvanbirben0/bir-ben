@@ -13,6 +13,7 @@ import { PTYPES, PICONS, PSTATUS, freshProjects, newItem, newProject, lastStage,
 import { EXP_CATS, INC_CATS, freshWallet, monthKey, tl as money, num, monthSummary, billsDue, debtLeft, coolLeft, lastNDays } from "./wallet.js";
 import { DOC_PRESETS, VTYPES, freshGarage, newVehicle, newItem as newGItem, newDoc, itemState, docState, alerts, consumption, fmtKm } from "./garage.js";
 import { PETS, PET_COLORS, PET_UNLOCK, petSVG, ITEMS, itemSVG, unlockedItems, petMood, moodText, MOOD_LINES } from "./room.js";
+import { GTYPES, DUR, templateFor, totalMin as gTotal, doneMin as gDone, progress as gProgress, spreadDue, feasibility, pace as gPace, nextSteps, urgency, newGoal, daysBetween as gDays, hm as gHm, ms as goalMs, step as goalStepNew } from "./goals.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -128,6 +129,7 @@ const fresh = () => ({
   garage: null,
   pet: null,
   reviews: {},
+  goals: null,
   xpDay: {},
   roomHide: [],
   me: null, meDraft: null, statXp: null, shields: 1, shieldDays: {}, penaltyDays: {}, chores: [],
@@ -168,6 +170,12 @@ function normalize(raw) {
     o.statXp.odak += Math.round((o.stats?.focusMin || 0) * 0.6);
   }
   o.notify.ig = Object.assign(fresh().notify.ig, o.notify.ig);
+  if (!o.goals) {
+    const td = dkey();
+    o.goals = (o.me?.goals || []).map((g) => ({ ...newGoal({ id: g.id, title: g.title, stat: g.stat }, td), status: "taslak" }));
+    // testten gelen "her gün hedef adımı" görevleri: hedefler artık parçalanıp adım adım planlanıyor
+    for (const t of o.tasks || []) if (t.goal && t.type === "daily" && /^Hedef adımı: /.test(t.title) && !t.deletedAt) { t.deletedAt = td; t.migratedGoal = 1; }
+  }
   if (o.wallet) o.wallet = Object.assign(freshWallet(), o.wallet);
   if (o.garage) o.garage = Object.assign(freshGarage(), o.garage);
   if (o.projects) o.projects = Object.assign(freshProjects(), o.projects);
@@ -263,7 +271,7 @@ function taskXp(t) {
   const me = S.me;
   if (me?.hatedCats?.includes(t.cat)) { m *= 1.3; tags.push("sevmediğin ×1.3"); }
   else if (missRate(t) >= 0.5) { m *= 1.2; tags.push("zorlandığın ×1.2"); }
-  if (t.goal && me?.goals?.some((g) => g.id === t.goal)) { m *= 1.25; tags.push("hedef ×1.25"); }
+  if (t.goal && (S.goals || []).some((g) => g.id === t.goal)) { m *= 1.25; tags.push("hedef ×1.25"); }
   if (me && t.diff >= 2) {
     const [a, b] = PEAK_WINDOWS[me.peak] || [0, 0];
     const h = new Date().getHours(), hh = h < 6 ? h + 24 : h;
@@ -347,6 +355,7 @@ function toggleTask(id, k = dkey()) {
     S.xp = Math.max(0, S.xp - xp);
     S.gold = Math.max(0, S.gold - g);
     if (S.xpDay?.[k]) S.xpDay[k] = Math.max(0, S.xpDay[k] - xp);
+    if (t.goalStep) { const f = findStep(t.goalStep); if (f && f.s.via === "task") f.s.done = 0; }
     addStat(CAT_STAT[t.cat] || "duzen", -xp);
     S.stats.tasksDone = Math.max(0, S.stats.tasksDone - 1);
     if (t.type === "once") t.doneAt = null;
@@ -367,6 +376,7 @@ function toggleTask(id, k = dkey()) {
   const g = Math.ceil(xp / 2);
   addStat(CAT_STAT[t.cat] || "duzen", xp);
   S.completions[k][id] = xp;
+  if (t.goalStep) { const f = findStep(t.goalStep); if (f && !f.s.done) { f.s.done = Date.now(); f.s.via = "task"; } }
   S.goldGiven[k][id] = g;
   S.stats.tasksDone++;
   if (t.type === "once") t.doneAt = k;
@@ -729,6 +739,8 @@ function applyPersona() {
   }
   const first = !S.me?.done;
   S.me = { ...pr, answers, date: dkey() };
+  S.goals ||= [];
+  for (const g of pr.goals) if (!S.goals.some((x) => x.id === g.id || x.title.toLowerCase() === g.title.toLowerCase())) S.goals.push({ ...newGoal({ title: g.title, stat: g.stat }, dkey()), status: "taslak" });
   S.meDraft = null;
   const p = S.fitness.program, lastT = S.fitness.tests[S.fitness.tests.length - 1];
   if (p && lastT) {
@@ -1176,6 +1188,7 @@ function renderToday() {
   ${nudge}
   ${sleepCard()}
   ${focusCard}
+  ${goalSuggestCard()}
   ${medsCard()}
   ${workoutCard}
   ${freeEnsure() && freeCheckinCard()}
@@ -1207,10 +1220,10 @@ const focusXp = (min) => Math.round(min * 0.6);
 /* ---------- Görevler ---------- */
 function renderTasks() {
   UI.planTab ||= "hafta";
-  const tabs = [["hafta", "Hafta"], ["gorev", "Görevler"], ["okul", "Okul"], ["proje", "Projeler"]];
+  const tabs = [["hafta", "Hafta"], ["gorev", "Görev"], ["hedef", "Hedef"], ["okul", "Okul"], ["proje", "Proje"]];
   return `<div class="topbar"><h1>Plan</h1><button class="icon-btn" data-a="add-task" aria-label="Görev ekle">＋</button></div>
     <div class="seg tabs">${tabs.map(([k, l]) => `<button data-a="ptab" data-v="${k}" class="${UI.planTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
-    ${UI.planTab === "hafta" ? planWeek() : UI.planTab === "okul" ? planSchool() : UI.planTab === "proje" ? planProjects() : planTasks()}`;
+    ${UI.planTab === "hafta" ? planWeek() : UI.planTab === "okul" ? planSchool() : UI.planTab === "proje" ? planProjects() : UI.planTab === "hedef" ? planGoals() : planTasks()}`;
 }
 function planTasks() {
   const active = S.tasks.filter((t) => !t.deletedAt);
@@ -1239,7 +1252,7 @@ function taskForm() {
   <label class="f"><span>Görev</span>${inp("title", "text", "Örn: 30 dk İngilizce")}</label>
   <label class="f"><span>İkon</span>${iconGrid("icon", ICONS, F.icon)}</label>
   <label class="f"><span>Kategori</span><div class="seg grid4">${Object.entries(CATS).map(([k, c]) => `<button data-a="seg" data-k="cat" data-v="${k}" class="${F.cat === k ? "on" : ""}">${c.icon} ${c.label}</button>`).join("")}</div></label>
-  ${S.me?.goals?.length ? `<label class="f"><span>Bir hedefine hizmet ediyor mu? (×1.25 XP)</span>${seg("goal", [["", "Hayır"], ...S.me.goals.map((g) => [g.id, g.title.length > 30 ? g.title.slice(0, 29) + "…" : g.title])], F.goal || "")}</label>` : ""}
+  ${activeGoals().length ? `<label class="f"><span>Bir hedefine hizmet ediyor mu? (×1.25 XP)</span>${seg("goal", [["", "Hayır"], ...activeGoals().map((g) => [g.id, g.title.length > 30 ? g.title.slice(0, 29) + "…" : g.title])], F.goal || "")}</label>` : ""}
   <label class="f"><span>Zorluk</span>${seg("diff", Object.entries(DIFFS).map(([k, d]) => [k, `${d.label} · ${d.xp}`]), F.diff)}</label>
   ${F.type === "range" ? `<div class="note mt">Sınav hazırlık görevi: ${fmtShort(F.from)} – ${fmtShort(F.to)} arası her gün. Tarihleri sınavdan değiştirebilirsin.</div>` : `<label class="f"><span>Tekrar</span>${seg("type", [["daily", "Her gün"], ["weekly", "Belirli günler"], ["once", "Tek sefer"]], F.type)}</label>`}
   ${F.type === "weekly" ? `<label class="f"><span>Günler</span>${daysSeg("days", F.days)}</label>` : ""}
@@ -1870,6 +1883,152 @@ function focusOfWeek() {
   return f ? `<div class="note mt">🎯 Bu haftanın odağı: <b>${esc(f)}</b></div>` : "";
 }
 
+/* ---------- Hedefler ---------- */
+const goalById = (id) => (S.goals || []).find((g) => g.id === id);
+const activeGoals = () => (S.goals || []).filter((g) => g.status === "aktif" || g.status === "taslak");
+function stepXp(min) { return Math.min(50, 10 + Math.round((+min || 0) / 6)); }
+function goalWizard() {
+  const p = F.gp || 0, T = GTYPES[F.type] || GTYPES.genel;
+  const head = (n, title, sub = "") => `<div class="row between"><div><div class="label">${F.id ? "Hedefi düzenle" : "Yeni hedef"} · ${n}/4</div><h2 style="margin-top:4px">${title}</h2></div><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+    <div class="qprog">${[0, 1, 2, 3].map((i) => `<i class="${i <= p ? "on" : ""}"></i>`).join("")}</div>${sub ? `<p class="small muted">${sub}</p>` : ""}`;
+  const nav = (next = "Devam") => `<div class="row mt2">${p ? `<button class="btn ghost" data-a="gw-prev">‹ Geri</button>` : ""}<button class="btn grow" data-a="gw-next">${next}</button></div><div style="height:12px"></div>`;
+  if (p === 0) return `${head(1, "Ne başarmak istiyorsun?")}
+    <label class="f"><span>Hedef</span>${inp("title", "text", "Örn: Çiğdem EP'yi bitirmek")}</label>
+    <label class="f"><span>Türü (parçalara bölme şeklini belirler)</span><div class="seg grid4">${Object.entries(GTYPES).map(([k, t]) => `<button data-a="seg" data-k="type" data-v="${k}" class="${F.type === k ? "on" : ""}">${t.icon} ${t.label}</button>`).join("")}</div></label>
+    <label class="f"><span>Hangi yanını geliştirir?</span><div class="seg grid4">${Object.entries(STATS).map(([k, s]) => `<button data-a="seg" data-k="stat" data-v="${k}" class="${F.stat === k ? "on" : ""}">${STAT_ICON[k]} ${s.label}</button>`).join("")}</div></label>${nav()}`;
+  if (p === 1) {
+    const habit = F.type === "aliskanlik";
+    return `${head(2, "Bittiğinde ne olmuş olacak?", habit ? "Alışkanlıklar parçalara bölünmez; hangi günler yapacağını seçersin, uygulama sadece o günler gösterir." : "Ölçülebilir yaz: nasıl anlayacaksın bittiğini?")}
+    <label class="f"><span>${habit ? "Neye ulaşmak istiyorsun?" : "Sonuç"}</span><textarea data-in="outcome" rows="2" placeholder="${habit ? "Örn: Haftada 12 km koşabiliyor olmak" : "Örn: 5 parça Spotify'da yayında"}">${esc(F.outcome || "")}</textarea></label>
+    <label class="f"><span>Son tarih</span>${inp("deadline", "date")}</label>
+    ${habit ? `<label class="f"><span>Hangi günler?</span>${daysSeg("days", F.days)}</label><p class="tiny muted" style="margin-top:-4px">Her gün değil, gerçekten yapabileceğin günleri seç. Az ama düzenli, çok ama ara sıradan iyidir.</p>`
+      : `<label class="f"><span>Haftada bu hedefe ne kadar ayırabilirsin?</span>${seg("weeklyMin", [["60", "1 sa"], ["120", "2 sa"], ["180", "3 sa"], ["240", "4 sa"], ["360", "6 sa"], ["600", "10 sa"]], F.weeklyMin)}</label>`}
+    ${nav()}`;
+  }
+  if (p === 2) {
+    let body = "";
+    if (F.type === "muzik") {
+      const mp = (S.projects?.list || []).filter((x) => x.type === "muzik");
+      body = `${mp.length ? `<label class="f"><span>Bir müzik projene bağlı mı? (parçaların kalan aşamaları adım olur)</span>${seg("project", [["", "Hayır"], ...mp.map((x) => [x.id, x.icon + " " + x.name])], F.project || "")}</label>` : ""}
+        ${!F.project ? `<label class="f"><span>Kaç parça?</span>${seg("tracks", [["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5"], ["6", "6"], ["8", "8"]], F.tracks)}</label>` : ""}`;
+    } else if (F.type === "sinav") {
+      const ex = (S.school?.exams || []).filter((e) => e.date >= dkey() && !e.optional).sort((a, b) => a.date.localeCompare(b.date));
+      body = `${ex.length ? `<label class="f"><span>Hangi sınav? (son tarih otomatik gelir)</span><div class="seg grid4">${ex.map((e) => { const c = S.school.courses.find((x) => x.id === e.courseId); return `<button data-a="gw-exam" data-v="${e.id}" class="${F.examId === e.id ? "on" : ""}">${esc(c ? c.code || c.name : "Sınav")} · ${fmtShort(e.date)}</button>`; }).join("")}</div></label>` : ""}
+        <label class="f"><span>Konular (her satıra bir tane)</span><textarea data-in="topics" rows="5" placeholder="Örn:\nGauss yasası\nPotansiyel\nManyetik alan">${esc(F.topics || "")}</textarea></label>`;
+    } else if (F.type === "yazilim") {
+      const sp = (S.projects?.list || []).filter((x) => x.type === "yazilim");
+      body = `${sp.length ? `<label class="f"><span>Bir yazılım projene bağlı mı?</span>${seg("project", [["", "Hayır"], ...sp.map((x) => [x.id, x.icon + " " + x.name])], F.project || "")}</label>` : ""}
+        <label class="f"><span>Ana özellikler (her satıra bir tane)</span><textarea data-in="features" rows="5" placeholder="Örn:\nGiriş ekranı\nSınav ekleme\nBildirimler">${esc(F.features || "")}</textarea></label>`;
+    } else if (F.type === "aliskanlik") {
+      body = `<label class="f"><span>Saati (isteğe bağlı)</span>${inp("time", "time")}</label><div class="note">Seçtiğin günlerde Bugün listende <b>${esc(F.title)}</b> görünür. İlerlemen, o günlerin kaçında yaptığına göre ölçülür.</div>`;
+    } else {
+      body = `<label class="f"><span>Aklına gelen parçalar (her satıra bir; boş bırakırsan genel bir şablon gelir)</span><textarea data-in="parts" rows="6" placeholder="Örn:\nAraştırma\nMalzeme al\nİlk taslak">${esc(F.parts || "")}</textarea></label>`;
+    }
+    return `${head(3, F.type === "aliskanlik" ? "Ne zaman?" : "Hangi parçalardan oluşuyor?", F.type === "aliskanlik" ? "" : "Sonraki adımda bunlardan bir plan önereceğim, istediğin gibi değiştirebilirsin.")}${body}${nav(F.type === "aliskanlik" ? "Devam" : "Planı öner")}`;
+  }
+  // 3: öneri + düzenleme
+  const g = { ...F, milestones: F.ms || [] };
+  if (F.type === "aliskanlik") return `${head(4, "Özet")}
+    <div class="card"><b>${esc(F.title)}</b><p class="small muted" style="margin:6px 0 0">${esc(F.outcome || "")}</p><div class="chips mt"><span class="chip">${F.days.length ? F.days.map((d) => DAYS[d]).join(" ") : "Gün seçilmedi"}</span>${F.deadline ? `<span class="chip">${fmtShort(F.deadline)}'e kadar</span>` : ""}</div></div>
+    ${nav(F.id ? "Kaydet" : "Hedefi oluştur")}`;
+  const fz = feasibility(g, dkey());
+  return `${head(4, "Önerilen plan", "Adımları değiştir, sil, ekle. Süreler tahmini; yaklaşık olması yeter.")}
+    ${(F.ms || []).map((m, i) => `<div class="card mt msedit"><div class="row"><input type="text" class="grow" data-gm="${i}" value="${esc(m.title)}" style="font-weight:700"><button class="icon-btn" data-a="gm-del" data-i="${i}" aria-label="Kilometre taşını sil">✕</button></div>
+      ${m.steps.map((s, j) => `<div class="row steprow"><input type="text" class="grow" data-gs="${i}.${j}.title" value="${esc(s.title)}"><select data-gs="${i}.${j}.min">${DUR.map(([v, l]) => `<option value="${v}" ${+s.min === v ? "selected" : ""}>${l}</option>`).join("")}</select><button class="btn sm ghost" data-a="gs-del" data-i="${i}" data-j="${j}" aria-label="Adımı sil" style="padding:6px 10px">✕</button></div>`).join("")}
+      <button class="btn sm ghost block" data-a="gs-add" data-i="${i}" style="margin-top:6px">＋ Adım</button></div>`).join("")}
+    <button class="btn ghost block mt" data-a="gm-add">＋ Kilometre taşı</button>
+    <div class="card mt ${fz.ok ? "" : "warnbox"}" id="gw-fz">${fzHtml(fz)}</div>
+    ${nav(F.id ? "Kaydet" : "Hedefi oluştur")}`;
+}
+function fzHtml(fz) {
+  if (!fz.need) return `<span class="small muted">Henüz adım yok.</span>`;
+  if (fz.have === null) return `<b>Toplam iş: ${hmGoal(fz.need)}</b><div class="tiny muted">Son tarih koyarsan yetişip yetişmeyeceğini hesaplarım.</div>`;
+  return fz.ok ? `<b class="green">Yetişir ✓</b><div class="small" style="margin-top:4px">Toplam ${hmGoal(fz.need)} iş · son tarihe kadar ${fz.days} gün, ayırdığın süreyle ~${hmGoal(fz.have)} vaktin var.</div>`
+    : `<b style="color:var(--warn)">Bu tempoyla yetişmiyor</b><div class="small" style="margin-top:4px">Toplam ${hmGoal(fz.need)} iş var, son tarihe kadar ~${hmGoal(fz.have)} ayırabiliyorsun. Seçenekler: haftada <b>${hmGoal(fz.perWeek)}</b> ayır, son tarihi ertele ya da birkaç adımı çıkar.</div>`;
+}
+function goalCard(g) {
+  const k = dkey(), pr = gProgress(g), pc = gPace(g, k), T = GTYPES[g.type] || GTYPES.genel;
+  const nx = nextSteps(g, 1)[0];
+  const left = g.deadline ? daysBetweenG(k, g.deadline) : null;
+  const habit = g.type === "aliskanlik";
+  const hs = habit ? habitStats(g) : null;
+  return `<button class="card mt" data-a="goal-open" data-id="${g.id}" style="width:100%;text-align:left;color:var(--ink)">
+    <div class="row"><span style="font-size:24px;width:34px">${T.icon}</span><div class="grow"><b class="px-font" style="font-size:16px">${esc(g.title)}</b>
+      <div class="tiny muted">${T.label}${left !== null ? ` · ${left >= 0 ? left + " gün kaldı" : "son tarih geçti"}` : ""}</div></div>
+      ${g.status === "taslak" ? `<span class="pill" style="color:var(--acc)">Parçala</span>` : habit ? `<b class="px-font" style="font-size:18px;color:var(--acc)">%${hs.pct}</b>` : `<b class="px-font" style="font-size:18px;color:var(--acc)">%${pr}</b>`}</div>
+    ${g.status === "taslak" ? `<p class="small muted" style="margin:8px 0 0">Bu hedef henüz parçalara bölünmedi. Dokun, birlikte bölelim.</p>`
+      : habit ? `<div class="progress-mini mt"><div style="width:${hs.pct}%"></div></div><div class="tiny muted" style="margin-top:6px">Son 4 hafta: ${hs.done}/${hs.plan} gün · ${g.days.map((d) => DAYS[d]).join(" ")}</div>`
+      : `<div class="progress-mini mt"><div style="width:${pr}%"></div></div>
+        <div class="row between tiny" style="margin-top:6px"><span class="muted">${nx ? `Sıradaki: <b style="color:var(--ink)">${esc(nx.s.title)}</b>` : "Bütün adımlar bitti 🎉"}</span>
+        ${pc ? `<span class="${pc.status === "geride" ? "red" : pc.status === "onde" ? "green" : "muted"}">${{ geride: `${hmGoal(pc.behind)} geride`, onde: "Önde", planda: "Planda", bitti: "Bitti" }[pc.status]}</span>` : ""}</div>`}
+  </button>`;
+}
+const daysBetweenG = (a, b) => gDays(a, b);
+const hmGoal = (m) => gHm(Math.round(m));
+function habitStats(g) {
+  const t = S.tasks.find((x) => x.id === g.taskId && !x.deletedAt);
+  if (!t) return { pct: 0, done: 0, plan: 0 };
+  let plan = 0, done = 0;
+  for (let i = 0; i < 28; i++) { const k = addDaysK(dkey(), -i); if (k < (g.start || k)) break; if (scheduledOn(t, k)) { plan++; if (S.completions[k]?.[t.id] !== undefined) done++; } }
+  return { plan, done, pct: plan ? Math.round((done / plan) * 100) : 0 };
+}
+function planGoals() {
+  const gs = S.goals || [];
+  const act = gs.filter((g) => g.status === "aktif" || g.status === "taslak"), rest = gs.filter((g) => g.status === "bitti" || g.status === "durdu");
+  return `<div class="section-title"><h2>Hedefler</h2><button class="btn sm ghost" data-a="goal-new">＋ Hedef</button></div>
+  ${act.length ? act.map(goalCard).join("") : `<div class="card empty"><div class="e">🎯</div>Büyük bir hedef ekle; birlikte parçalara bölelim, uygulama her gün sıradaki adımı önersin.<br><button class="btn sm mt" data-a="goal-new">＋ Hedef ekle</button></div>`}
+  ${rest.length ? `<details class="mt2"><summary class="small muted" style="font-weight:700">Tamamlanan / durdurulan (${rest.length})</summary>${rest.map(goalCard).join("")}</details>` : ""}<div style="height:8px"></div>`;
+}
+function goalView() {
+  const g = goalById(F.gid); if (!g) return "";
+  const k = dkey(), T = GTYPES[g.type] || GTYPES.genel, pr = gProgress(g), pc = gPace(g, k), fz = feasibility(g, k);
+  const habit = g.type === "aliskanlik";
+  const todayTasks = S.tasks.filter((t) => !t.deletedAt && t.goalStep && (t.date === k || !t.doneAt));
+  return `<div class="row between"><div class="row" style="gap:10px"><span style="font-size:28px">${T.icon}</span><div><div class="label">${T.label}</div><h2 style="margin-top:2px">${esc(g.title)}</h2></div></div>
+    <div class="row" style="gap:6px"><button class="icon-btn" data-a="goal-edit" aria-label="Düzenle">✎</button><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div></div>
+  ${g.outcome ? `<p class="small" style="margin:8px 0 0">🏁 ${esc(g.outcome)}</p>` : ""}
+  ${g.status === "taslak" ? `<div class="card mt accent"><b>Henüz parçalara bölünmedi</b><p class="small muted" style="margin:6px 0 10px">Birkaç soruyla bölelim; sonra uygulama sana her gün sıradaki adımı önersin.</p><button class="btn block" data-a="goal-edit">Parçalara böl →</button></div>` : ""}
+  ${habit ? (() => { const hs = habitStats(g); return `<div class="card mt"><div class="row between"><span class="label">Son 4 hafta</span><b>${hs.done}/${hs.plan} gün</b></div><div class="progress-mini mt"><div style="width:${hs.pct}%"></div></div><div class="tiny muted" style="margin-top:6px">${g.days.map((d) => DAYS_LONG[d]).join(", ")}${g.deadline ? ` · ${fmtDate(g.deadline)}'e kadar` : ""}</div></div>`; })()
+    : g.status !== "taslak" ? `<div class="card mt"><div class="row between"><span class="label">İlerleme</span><b>%${pr} · ${hmGoal(gDone(g))} / ${hmGoal(gTotal(g))}</b></div><div class="progress-mini mt"><div style="width:${pr}%"></div></div>
+      ${g.deadline ? `<div class="small" style="margin-top:8px">${fmtDate(g.deadline)} · ${Math.max(0, gDays(k, g.deadline))} gün kaldı${pc ? ` · <b class="${pc.status === "geride" ? "red" : pc.status === "onde" ? "green" : ""}">${{ geride: `${hmGoal(pc.behind)} geridesin`, onde: "plandan öndesin", planda: "plandasın", bitti: "bitti" }[pc.status]}</b>` : ""}</div>` : ""}
+      ${!fz.ok ? `<div class="note mt" style="border-color:var(--warn)">Bu tempoyla yetişmiyor: haftada <b>${hmGoal(fz.perWeek)}</b> gerekiyor, şu an ${hmGoal(g.weeklyMin)} ayırıyorsun.</div>` : ""}</div>` : ""}
+  ${g.milestones.map((m) => { const md = m.steps.filter((s) => s.done).length, open = md < m.steps.length; return `<div class="section-title"><h2>${esc(m.title)}</h2><span class="tiny muted">${md}/${m.steps.length}${m.due && open ? ` · ${fmtShort(m.due)}'e kadar` : ""}</span></div>
+    ${m.steps.map((s) => { const inToday = todayTasks.some((t) => t.goalStep === s.id); return `<div class="quest ${s.done ? "done" : ""}" data-a="gstep" data-m="${m.id}" data-id="${s.id}"><div class="grow"><div class="t">${esc(s.title)}</div><div class="meta"><span>⏱ ${hmGoal(s.min)}</span>${s.done ? `<span>${fmtShort(dkey(new Date(s.done)))}</span>` : `<span class="xp-tag">+${stepXp(s.min)} XP</span>`}</div></div>
+      ${s.done ? `<div class="check">✓</div>` : inToday ? `<span class="pill green">Bugünde</span>` : `<button class="btn sm ghost" data-a="gstep-today" data-m="${m.id}" data-id="${s.id}" style="white-space:nowrap">＋ Bugün</button>`}</div>`; }).join("")}`; }).join("")}
+  ${g.status !== "taslak" ? `<div class="row mt2"><button class="btn ghost grow" data-a="goal-status" data-v="${g.status === "aktif" ? "durdu" : "aktif"}">${g.status === "aktif" ? "Durdur" : "Devam ettir"}</button>${g.status !== "bitti" ? `<button class="btn ghost grow" data-a="goal-status" data-v="bitti">Tamamlandı 🏁</button>` : ""}</div>` : ""}
+  <button class="btn danger block mt" data-a="goal-del">Hedefi sil</button><div style="height:16px"></div>`;
+}
+// Bugün: hedeflerden sıradaki adım önerisi (planlayıcı gelene kadar)
+function goalSuggestCard() {
+  const k = dkey();
+  const inTasks = new Set(S.tasks.filter((t) => !t.deletedAt && t.goalStep && !t.doneAt).map((t) => t.goalStep));
+  // her kilometre taşında sıra önemli: taşın ilk açık adımı zaten bugündeyse o taşı atla
+  const pick = (g) => { for (const m of g.milestones) { const s = m.steps.find((x) => !x.done); if (!s) continue; if (inTasks.has(s.id)) continue; return { g, m, s }; } return null; };
+  const list = (S.goals || []).filter((g) => g.status === "aktif").map((g) => ({ g, u: urgency(g, k) })).filter((x) => x.u > 0).sort((a, b) => b.u - a.u)
+    .map((x) => pick(x.g)).filter(Boolean).slice(0, 2);
+  const drafts = (S.goals || []).filter((g) => g.status === "taslak");
+  if (!list.length && !drafts.length) return "";
+  return `<div class="section-title"><h2>Hedeflerinden</h2><button class="btn sm ghost" data-a="go-goals">Tümü</button></div>
+  ${list.map(({ g, m, s }) => `<div class="quest"><div class="bar" style="background:var(--acc)"></div><div class="ic">${(GTYPES[g.type] || GTYPES.genel).icon}</div><div class="grow"><div class="t">${esc(stepLabel(m, s))}</div><div class="meta"><span>${esc(g.title)}</span><span>⏱ ${hmGoal(s.min)}</span>${g.deadline ? `<span>${Math.max(0, gDays(k, g.deadline))} gün</span>` : ""}</div></div>
+    <button class="btn sm" data-a="gstep-today" data-g="${g.id}" data-m="${m.id}" data-id="${s.id}">＋ Bugün</button></div>`).join("")}
+  ${drafts.length ? `<button class="card row mt" data-a="goal-open" data-id="${drafts[0].id}" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:20px">🧩</span><div class="grow"><b>${drafts.length} hedefin parçalanmayı bekliyor</b><div class="tiny muted">${esc(drafts.map((d) => d.title).join(", "))}</div></div><span class="muted">›</span></button>` : ""}`;
+}
+const stepLabel = (m, s) => (s.title.length > 18 || s.title.toLocaleLowerCase("tr").includes(m.title.toLocaleLowerCase("tr")) || /^(adımlar|başlangıç|ana iş|bitiriş)$/i.test(m.title) ? s.title : `${m.title} · ${s.title}`);
+function findStep(stepId) {
+  for (const g of S.goals || []) for (const m of g.milestones) { const s = m.steps.find((x) => x.id === stepId); if (s) return { g, m, s }; }
+  return null;
+}
+function syncHabitTask(g) {
+  let t = S.tasks.find((x) => x.id === g.taskId);
+  const days = [...(g.days || [])].sort();
+  const data = { title: g.title, icon: "🔁", cat: CAT_OF_STAT[g.stat] || "kisisel", diff: 2, type: days.length === 7 ? "daily" : "weekly", days: days.length === 7 ? [] : days, time: g.time || "", goal: g.id, deletedAt: g.status === "aktif" ? null : t?.deletedAt || dkey() };
+  if (t) Object.assign(t, data);
+  else { t = { id: uid(), createdAt: dkey(), date: null, ...data }; S.tasks.push(t); g.taskId = t.id; }
+}
+
+const STAT_ICON = { zihin: "🧠", beden: "💪", odak: "🎯", zanaat: "🛠️", ruh: "🌿", duzen: "🧹", irade: "🛡️" };
+const CAT_OF_STAT = { zihin: "ders", beden: "spor", odak: "kisisel", zanaat: "proje", ruh: "kisisel", duzen: "ev", irade: "kisisel" };
+
 function renderFit() {
   UI.fitTab ||= "spor";
   const tabs = [["spor", "Spor"], ["uyku", "Uyku"], ["ilac", "İlaç"], ["ozgurluk", "Özgürlük"]];
@@ -2141,7 +2300,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.11</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.12</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2718,6 +2877,90 @@ const A = {
     toggleTask(id, k);
   },
   ptab: (el) => { UI.planTab = el.dataset.v; render(); },
+  "go-goals": () => { UI.tab = "tasks"; UI.planTab = "hedef"; closeSheet(); render(); scrollTo(0, 0); },
+  "goal-new": () => { F = { gp: 0, title: "", type: "genel", stat: "zihin", outcome: "", deadline: addDaysK(dkey(), 90), weeklyMin: "180", days: [], tracks: "4", project: "", topics: "", features: "", parts: "", time: "" }; openSheet(goalWizard, true); },
+  "goal-open": (el) => { F = { gid: el.dataset.id }; openSheet(goalView, true); },
+  "goal-edit": () => {
+    const g = goalById(F.gid);
+    F = { ...g, gid: g.id, gp: g.status === "taslak" ? 0 : 3, weeklyMin: String(g.weeklyMin || 180), deadline: g.deadline || addDaysK(dkey(), 90), days: [...(g.days || [])], ms: JSON.parse(JSON.stringify(g.milestones || [])), project: g.project || "", tracks: "4", topics: "", features: "", parts: "", msKey: g.milestones?.length ? "keep" : "" };
+    openSheet(goalWizard, true);
+  },
+  "gw-prev": () => { F.gp = Math.max(0, (F.gp || 0) - 1); rerenderSheet(); $("#sheet") && ($("#sheet").scrollTop = 0); },
+  "gw-exam": (el) => {
+    F.examId = F.examId === el.dataset.v ? null : el.dataset.v;
+    const e = S.school.exams.find((x) => x.id === F.examId);
+    if (e) F.deadline = addDaysK(e.date, -1);
+    rerenderSheet();
+  },
+  "gw-next": () => {
+    const p = F.gp || 0;
+    if (p === 0) { F.title = cap((F.title || "").trim()); if (!F.title) return toast("Hedefini yaz"); }
+    if (p === 1) {
+      if (F.type === "aliskanlik" && !F.days.length) return toast("En az bir gün seç");
+      if (F.deadline && F.deadline <= dkey()) return toast("Son tarih bugünden sonra olmalı");
+    }
+    if (p === 2 && F.type !== "aliskanlik") {
+      const key = [F.type, F.project, F.tracks, F.topics, F.features, F.parts].join("|");
+      if (F.msKey !== "keep" && F.msKey !== key) {
+        const pr = F.project && S.projects?.list.find((x) => x.id === F.project);
+        F.ms = templateFor(F.type, { project: pr, stages: pr ? PTYPES[pr.type].stages : null, tracks: F.tracks, topics: F.topics, features: F.features, parts: F.parts });
+        F.msKey = key;
+      }
+    }
+    if (p < 3) { F.gp = p + 1; rerenderSheet(); $("#sheet") && ($("#sheet").scrollTop = 0); return; }
+    // kaydet
+    const today = dkey();
+    let g = F.id && goalById(F.id);
+    const data = { title: F.title, type: F.type, stat: F.stat, outcome: (F.outcome || "").trim(), deadline: F.deadline || "", weeklyMin: +F.weeklyMin || 0, project: F.project || null, examId: F.examId || null, days: [...(F.days || [])], time: F.time || "",
+      milestones: F.type === "aliskanlik" ? [] : (F.ms || []).map((m) => ({ ...m, title: cap((m.title || "").trim()) || "Adımlar", steps: m.steps.filter((s) => (s.title || "").trim()).map((s) => ({ ...s, title: cap(s.title.trim()), min: +s.min || 60 })) })).filter((m) => m.steps.length) };
+    if (F.type !== "aliskanlik" && !data.milestones.length) return toast("En az bir adım ekle");
+    if (g) { Object.assign(g, data); if (g.status === "taslak") { g.status = "aktif"; g.start = today; } }
+    else { g = newGoal(data, today); S.goals ||= []; S.goals.push(g); }
+    spreadDue(g, today);
+    if (g.type === "aliskanlik") syncHabitTask(g);
+    save(); render();
+    toast(F.id ? "Hedef güncellendi" : "Hedef oluşturuldu 🎯");
+    F = { gid: g.id }; openSheet(goalView, true);
+  },
+  "gm-add": () => { F.ms.push(goalMs("Yeni kilometre taşı", [goalStepNew("İlk adım", 60)])); F.msKey = "keep"; rerenderSheet(); },
+  "gm-del": (el) => { F.ms.splice(+el.dataset.i, 1); F.msKey = "keep"; rerenderSheet(); },
+  "gs-add": (el) => { F.ms[+el.dataset.i].steps.push(goalStepNew("", 60)); F.msKey = "keep"; rerenderSheet(); const ins = document.querySelectorAll(`[data-gs^="${el.dataset.i}."][data-gs$=".title"]`); ins[ins.length - 1]?.focus(); },
+  "gs-del": (el) => { F.ms[+el.dataset.i].steps.splice(+el.dataset.j, 1); F.msKey = "keep"; rerenderSheet(); },
+  gstep: (el) => {
+    const g = goalById(F.gid), m = g.milestones.find((x) => x.id === el.dataset.m), s = m.steps.find((x) => x.id === el.dataset.id);
+    if (s.done) {
+      if (s.via === "task") return toast("Bu adımı görevden tamamladın; geri almak için görevi geri al");
+      if (!confirm("Bu adım geri alınsın mı?")) return;
+      S.xp = Math.max(0, S.xp - (s.xp || 0)); addStat(g.stat, -(s.xp || 0)); s.done = 0; s.xp = 0; save();
+    } else {
+      s.done = Date.now(); s.via = "goal"; s.xp = stepXp(s.min);
+      S.tasks.forEach((t) => { if (t.goalStep === s.id && !t.doneAt && !t.deletedAt) t.deletedAt = dkey(); });
+      addStat(g.stat, s.xp); grant(s.xp, Math.ceil(s.xp / 2), s.title);
+      if (!nextSteps(g, 1).length) { setTimeout(() => { confetti(); toast(`🏁 ${g.title}: bütün adımlar bitti!`, "gold"); }, 600); }
+    }
+    rerenderSheet(); render();
+  },
+  "gstep-today": (el) => {
+    const f = findStep(el.dataset.id); if (!f) return;
+    const { g, m, s } = f;
+    S.tasks.push({ id: uid(), title: stepLabel(m, s), icon: (GTYPES[g.type] || GTYPES.genel).icon, cat: CAT_OF_STAT[g.stat] || "kisisel", diff: s.min <= 30 ? 1 : s.min <= 90 ? 2 : 3, type: "once", days: [], date: dkey(), time: "", goal: g.id, goalStep: s.id, createdAt: dkey(), note: g.title });
+    save(); render(); if (sheetFn === goalView) rerenderSheet();
+    toast(`Bugüne eklendi: ${stepLabel(m, s)}`);
+  },
+  "goal-status": (el) => {
+    const g = goalById(F.gid), v = el.dataset.v, was = g.status;
+    g.status = v;
+    if (g.type === "aliskanlik") syncHabitTask(g);
+    if (v === "bitti" && was !== "bitti") { addStat(g.stat, 100); grant(100, 50, `${g.title} tamamlandı 🏁`); confetti(); } else save();
+    rerenderSheet(); render();
+  },
+  "goal-del": () => {
+    const g = goalById(F.gid);
+    if (!confirm(`"${g.title}" hedefi silinsin mi? Bağlı görevler de kaldırılır.`)) return;
+    S.goals = S.goals.filter((x) => x.id !== g.id);
+    S.tasks.forEach((t) => { if (t.goal === g.id && !t.deletedAt && (t.goalStep || t.id === g.taskId)) t.deletedAt = dkey(); if (t.goal === g.id) t.goal = null; });
+    closeSheet(); save(); render();
+  },
   "proj-preset": () => { const P = projEnsure(); P.list.push(...presetRidvan()); P.presetDone = true; save(); render(); toast("Projelerin eklendi. Parça adlarını açıp düzenleyebilirsin"); },
   "proj-preset-no": () => { projEnsure().presetDone = true; save(); render(); },
   "proj-new": () => { F = { name: "", type: "genel", icon: PTYPES.genel.icon, goal: "", deadline: "", weeklyMin: "120" }; openSheet(projForm); },
@@ -3199,6 +3442,12 @@ document.addEventListener("click", (e) => {
 document.addEventListener("input", (e) => {
   const t = e.target;
   if (t.dataset.in) F[t.dataset.in] = t.value;
+  if (t.dataset.gm !== undefined && F.ms) { F.ms[+t.dataset.gm].title = t.value; F.msKey = "keep"; }
+  if (t.dataset.gs && F.ms) {
+    const [i, j, f] = t.dataset.gs.split(".");
+    F.ms[+i].steps[+j][f] = f === "min" ? +t.value : t.value; F.msKey = "keep";
+    if (f === "min") { const box = $("#gw-fz"); if (box) { const fz = feasibility({ ...F, milestones: F.ms }, dkey()); box.innerHTML = fzHtml(fz); box.classList.toggle("warnbox", !fz.ok); } }
+  }
   if (t.dataset.calc) { UI.calcWake = t.value; const o = $("#calc-out"); if (o) o.innerHTML = calcOut(); }
   if (t.dataset.set) {
     const [i, j, f] = t.dataset.set.split(".");

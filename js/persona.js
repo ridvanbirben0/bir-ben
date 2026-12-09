@@ -134,11 +134,7 @@ export function suggestions(p, existingTitles = []) {
   const has = (t) => existingTitles.some((x) => x.toLowerCase() === t.toLowerCase());
   const add = (o) => { if (!(o.kind === "task" && has(o.data.title))) out.push(o); };
   const twoMin = p.weakness === "baslama";
-  p.goals.forEach((g, i) => {
-    const cat = Object.entries(CAT_STAT).find(([, s]) => s === g.stat)?.[0] || "kisisel";
-    const title = `Hedef adımı: ${g.title}`;
-    add({ id: "goal" + i, kind: "task", label: title, sub: (twoMin ? "Her gün en az 2 dakika başla" : "Her gün 20 dakikalık bir adım") + " · hedef bonusu ×1.25", data: { title, cat, diff: 2, type: "daily", goal: g.id, icon: "🎯" } });
-  });
+  // Hedefler artık günlük göreve dönüşmüyor; Plan → Hedef bölümünde parçalara bölünüyor.
   p.wants.slice(0, 6).forEach((w, i) => {
     const title = w.blocker === "baslama" || w.blocker === "mukemmel" ? `${w.title} (sadece 5 dk)` : w.blocker === "vakit" ? `${w.title} (15 dk)` : w.title;
     add({ id: "want" + i, kind: "task", label: title, sub: `Engel: ${BLOCKERS[w.blocker]} · haftada 3 gün`, data: { title, cat: "kisisel", diff: 2, type: "weekly", days: [1, 3, 5], icon: "🌱" } });
