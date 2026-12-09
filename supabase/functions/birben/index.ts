@@ -242,6 +242,16 @@ async function tick() {
         await sendTo(row.user_id, { title: `📚 ${m - t.min} dk sonra: ${c.name}`, body: `${c.s}${c.room ? " · " + c.room : ""}. Gittiysen uygulamada "Gittim" de, +15 XP.`, tag: "class" }, "class");
       }
     }
+    // saatli görevler: saatinde hatırlat (yapılmadıysa)
+    {
+      const comp = st.completions?.[t.day] || {};
+      for (const tk of todayInfo(st, t.day).tasks) {
+        if (!tk.time || comp[tk.id] !== undefined) continue;
+        if (inWin(tk.time) && await once(row.user_id, "task:" + tk.id, t.day)) {
+          await sendTo(row.user_id, { title: `⏰ ${tk.title}`, body: "Şimdi zamanı. Küçük başla, devamı gelir.", tag: "task-" + tk.id }, "task");
+        }
+      }
+    }
     // ilaçlar: saatinde + alınmadıysa 60 dk sonra bir kez
     for (const d of medDoses(st, t.day)) {
       const m = toMin(d.time);

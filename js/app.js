@@ -15,6 +15,7 @@ import { DOC_PRESETS, VTYPES, freshGarage, newVehicle, newItem as newGItem, newD
 import { PETS, PET_COLORS, PET_UNLOCK, petSVG, ITEMS, itemSVG, unlockedItems, petMood, moodText, MOOD_LINES } from "./room.js";
 import { GTYPES, DUR, templateFor, totalMin as gTotal, doneMin as gDone, progress as gProgress, spreadDue, feasibility, pace as gPace, nextSteps, urgency, newGoal, daysBetween as gDays, hm as gHm, ms as goalMs, step as goalStepNew } from "./goals.js";
 import { estMin, order as planOrder, buildDay, repairProposal, toMin as toMinP, fmt as fmtP } from "./planner.js";
+import { COMB, STRATEGY, SITUATIONS, evidence } from "./barriers.js";
 import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -131,6 +132,7 @@ const fresh = () => ({
   pet: null,
   reviews: {},
   goals: null,
+  barriers: null,
   xpDay: {},
   roomHide: [],
   me: null, meDraft: null, statXp: null, shields: 1, shieldDays: {}, penaltyDays: {}, chores: [],
@@ -740,6 +742,8 @@ function applyPersona() {
   }
   const first = !S.me?.done;
   S.me = { ...pr, answers, date: dkey() };
+  barriersEnsure();
+  for (const w of pr.wants) if (!S.barriers.some((b) => b.title.toLocaleLowerCase("tr") === w.title.toLocaleLowerCase("tr"))) S.barriers.push({ id: uid(), title: w.title, blocker: w.blocker, created: dkey(), checks: [], plan: null, status: "acik" });
   S.goals ||= [];
   for (const g of pr.goals) if (!S.goals.some((x) => x.id === g.id || x.title.toLowerCase() === g.title.toLowerCase())) S.goals.push({ ...newGoal({ title: g.title, stat: g.stat }, dkey()), status: "taslak" });
   S.meDraft = null;
@@ -1191,6 +1195,7 @@ function renderToday() {
   ${sleepCard()}
   ${focusCard}
   ${goalSuggestCard()}
+  ${barNudgeCard()}
   ${medsCard()}
   ${workoutCard}
   ${freeEnsure() && freeCheckinCard()}
@@ -1980,7 +1985,8 @@ function planGoals() {
   const act = gs.filter((g) => g.status === "aktif" || g.status === "taslak"), rest = gs.filter((g) => g.status === "bitti" || g.status === "durdu");
   return `<div class="section-title"><h2>Hedefler</h2><button class="btn sm ghost" data-a="goal-new">＋ Hedef</button></div>
   ${act.length ? act.map(goalCard).join("") : `<div class="card empty"><div class="e">🎯</div>Büyük bir hedef ekle; birlikte parçalara bölelim, uygulama her gün sıradaki adımı önersin.<br><button class="btn sm mt" data-a="goal-new">＋ Hedef ekle</button></div>`}
-  ${rest.length ? `<details class="mt2"><summary class="small muted" style="font-weight:700">Tamamlanan / durdurulan (${rest.length})</summary>${rest.map(goalCard).join("")}</details>` : ""}<div style="height:8px"></div>`;
+  ${rest.length ? `<details class="mt2"><summary class="small muted" style="font-weight:700">Tamamlanan / durdurulan (${rest.length})</summary>${rest.map(goalCard).join("")}</details>` : ""}
+  ${barrierSection()}<div style="height:8px"></div>`;
 }
 function goalView() {
   const g = goalById(F.gid); if (!g) return "";
@@ -2134,6 +2140,115 @@ function repairView() {
   <p class="tiny muted mt">Tekrar eden görevler (her gün / belirli günler) ve sınav hazırlıkları kaydırılmaz; bunlar kendi günlerinde kalır.</p>
   <button class="btn block mt2" data-a="repair-apply">Onayla</button>
   <button class="btn ghost block mt" data-a="repair-skip">Bugün böyle kalsın</button><div style="height:12px"></div>`;
+}
+
+/* ---------- Engel analizi ---------- */
+function barriersEnsure() {
+  if (!S.barriers) {
+    S.barriers = (S.me?.wants || []).map((w) => ({ id: uid(), title: w.title, blocker: w.blocker || "baslama", created: dkey(), checks: [], plan: null, status: "acik" }));
+  }
+  return S.barriers;
+}
+const barById = (id) => (S.barriers || []).find((b) => b.id === id);
+function barTaskStats(b) {
+  const lower = b.title.toLocaleLowerCase("tr");
+  const ts = S.tasks.filter((t) => (t.barrierId === b.id || t.title.toLocaleLowerCase("tr").startsWith(lower)) && !t.deletedAt);
+  if (!ts.length) return null;
+  let plan = 0, done = 0;
+  for (let i = 1; i <= 14; i++) { const k = addDaysK(dkey(), -i); for (const t of ts) if (t.createdAt <= k && scheduledOn(t, k)) { plan++; if (S.completions[k]?.[t.id] !== undefined) done++; } }
+  return { plan, done, time: ts.some((t) => t.time) };
+}
+function freeEvenings() {
+  let free = 0, freeMin = 0;
+  for (let i = 0; i < 7; i++) {
+    const k = addDaysK(dkey(), i);
+    const w = dayWindow(addDaysK(dkey(), i + 7)); // saat kısıtı olmayan pencere (bugün değil)
+    const from = Math.max(w.from, 18 * 60), to = Math.min(w.to, 23 * 60);
+    if (to <= from) continue;
+    const items = planOrder(planItems(k).filter((x) => x.kind !== "once" || x.t.date === k), k);
+    const d = buildDay(items, { busy: dayBusy(k), from, to });
+    freeMin += d.freeMin;
+    if (d.freeMin >= 90) free++;
+  }
+  return { free, freeMin, total: 7 };
+}
+function barCtx(b) {
+  let social = null, sleep = null;
+  if (S.free?.on?.sosyal) { const v = [...Array(7)].map((_, i) => S.free.log[addDaysK(dkey(), -i)]?.sosyal).filter((x) => x != null); if (v.length) social = v.reduce((a, x) => a + x, 0) / v.length; }
+  if (S.health) { const n = [...Array(7)].map((_, i) => S.health.sleep.log[addDaysK(dkey(), -i)]).filter(Boolean); if (n.length) sleep = n.reduce((a, e) => a + sleepMin(e), 0) / n.length; }
+  return { tasks: barTaskStats(b), evenings: S.school?.courses?.length || S.tasks.length ? freeEvenings() : null, social, sleep, sleepGoal: sleepGoal() };
+}
+function barPlanStats(b) {
+  const t = b.plan && S.tasks.find((x) => x.id === b.plan.taskId && !x.deletedAt);
+  if (!t) return null;
+  let plan = 0, done = 0;
+  for (let i = 0; i < 14; i++) { const k = addDaysK(dkey(), -i); if (k < b.plan.from) break; if (scheduledOn(t, k) && (k < dkey() || S.completions[k]?.[t.id] !== undefined)) { plan++; if (S.completions[k]?.[t.id] !== undefined) done++; } }
+  return { plan, done, pct: plan ? Math.round((done / plan) * 100) : null };
+}
+function barrierSection() {
+  const bs = barriersEnsure().filter((b) => b.status !== "birakildi");
+  return `<div class="section-title"><h2>İsteyip yapamadıklarım</h2><button class="btn sm ghost" data-a="bar-new">＋</button></div>
+  ${bs.length ? bs.map((b) => {
+    const ps = barPlanStats(b), C = COMB[b.real || b.blocker] || COMB.motivasyon;
+    const needRecheck = ps && ps.plan >= 3 && ps.pct < 40;
+    return `<button class="card mt" data-a="bar-open" data-id="${b.id}" style="width:100%;text-align:left;color:var(--ink)">
+      <div class="row between"><b class="px-font" style="font-size:15.5px">${esc(b.title)}</b>${b.plan ? (needRecheck ? `<span class="pill" style="color:var(--warn)">Tekrar bakalım</span>` : `<span class="pill green">Planlı</span>`) : `<span class="pill" style="color:var(--acc)">İncele</span>`}</div>
+      <div class="chips" style="margin-top:8px"><span class="chip">Dediğin: ${BLOCKERS[b.blocker] || b.blocker}</span>${b.real && b.real !== b.blocker ? `<span class="chip">Asıl engel: <b>${BLOCKERS[b.real]}</b></span>` : ""}<span class="chip" style="color:${C.color}">${C.tag}</span></div>
+      ${b.plan ? `<div class="tiny muted" style="margin-top:8px">${esc(barSentence(b.plan, b.title))}${ps && ps.plan ? ` · ${ps.done}/${ps.plan} kez yaptın` : ""}</div>` : ""}</button>`;
+  }).join("") : `<div class="card small muted">Yapmak isteyip bir türlü yapamadığın şeyleri ve sence sebebini ekle; sebebin gerçekten engel mi, birlikte bakalım.</div>`}`;
+}
+function barSentence(p, title) {
+  const days = (p.days || []).length === 7 ? "Her gün" : (p.days || []).map((d) => DAYS[d]).join(", ");
+  const when = [days, p.time ? `${p.time}'de` : "", p.situation ? p.situation.toLocaleLowerCase("tr") : ""].filter(Boolean).join(" ");
+  return `${when}: ${p.step || title} (${p.min} dk)`;
+}
+function barView() {
+  const b = barById(F.bid); if (!b) return "";
+  const step = F.bp || 0;
+  const head = (title) => `<div class="row between"><div><div class="label">Engel analizi · ${step + 1}/3</div><h2 style="margin-top:4px">${title}</h2></div><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div><div class="qprog">${[0, 1, 2].map((i) => `<i class="${i <= step ? "on" : ""}"></i>`).join("")}</div>`;
+  if (step === 0) {
+    const ev = F.ev || (F.ev = evidence(b.blocker, barCtx(b)));
+    return `${head(esc(b.title))}
+    <div class="chips"><span class="chip">Senin sebebin: <b>${BLOCKERS[b.blocker]}</b></span><span class="chip" style="color:${COMB[b.blocker]?.color}">${COMB[b.blocker]?.tag}</span></div>
+    <div class="card mt"><div class="label">Verilerin ne diyor?</div>${ev.facts.length ? `<ul class="list-plain small" style="margin-top:6px">${ev.facts.map((f) => `<li>• ${esc(f)}</li>`).join("")}</ul>` : `<p class="small muted" style="margin:6px 0 0">Bu konuda henüz yeterli veri yok. Uygulamayı kullandıkça daha net göreceğim.</p>`}</div>
+    <div class="card mt accent"><p style="margin:0;font-size:15.5px;line-height:1.45">${esc(ev.question)}</p></div>
+    <div class="stack mt">${ev.options.map(([v, l]) => `<button class="btn opt ${F.real === v ? "" : "ghost"} block" data-a="bar-real" data-v="${v}" style="text-align:left;justify-content:flex-start">${esc(l)}</button>`).join("")}</div>
+    <p class="tiny muted mt">Doğru ya da yanlış cevap yok. Amaç sebebi doğru bulmak; çünkü "vakit yok" ile "başlamak zor" farklı çözümler ister.</p><div style="height:12px"></div>`;
+  }
+  if (step === 1) {
+    const r = F.real || b.blocker;
+    return `${head("Neden istiyorsun?")}
+    <div class="note">Asıl engel: <b>${BLOCKERS[r]}</b> · ${COMB[r]?.tag}<br><span class="small">${STRATEGY[r]}</span></div>
+    <label class="f mt"><span>Bunu yaptığında ne kazanacaksın, nasıl hissedeceksin? (tek cümle)</span><textarea data-in="why" rows="2" placeholder="Örn: Kafamı boşaltırım, ellerimle bir şey üretmiş olurum">${esc(F.why || "")}</textarea></label>
+    <label class="f"><span>Seni en çok ne durduracak? (kendi cümlenle)</span><textarea data-in="obstacle" rows="2" placeholder="Örn: Eve gelince telefona dalıyorum">${esc(F.obstacle || "")}</textarea></label>
+    <p class="tiny muted">Önce kazancı, sonra engeli düşünmek (WOOP yöntemi) hedefe bağlılığı artırıyor.</p>
+    <div class="row mt2"><button class="btn ghost" data-a="bar-prev">‹ Geri</button><button class="btn grow" data-a="bar-next">Devam</button></div><div style="height:12px"></div>`;
+  }
+  const p = { days: F.days, time: F.time, situation: F.situation, step: F.step, min: +F.min };
+  return `${head("Eğer… o zaman…")}
+    <p class="small muted">Engeline karşı küçük ve net bir plan: ne zaman, nerede, ilk adım ne?</p>
+    <label class="f"><span>Hangi günler?</span>${daysSeg("days", F.days)}</label>
+    <div class="row"><label class="f grow"><span>Saat (isteğe bağlı)</span>${inp("time", "time")}</label></div>
+    <label class="f"><span>Ya da bir duruma bağla</span>${seg("situation", [["", "Yok"], ...SITUATIONS.map((x) => [x, x])], F.situation || "")}</label>
+    <label class="f"><span>İlk adım (gülünç derecede küçük olsun)</span>${inp("step", "text", "Örn: Boyaları masaya çıkar ve 10 dk başla")}</label>
+    <label class="f"><span>Kaç dakika?</span>${seg("min", [["5", "5 dk"], ["10", "10 dk"], ["15", "15 dk"], ["30", "30 dk"], ["45", "45 dk"]], F.min)}</label>
+    <div class="card mt accent"><div class="label">Planın</div><b style="font-size:15.5px">${esc(barSentence(p, b.title))}</b></div>
+    <p class="tiny muted">Seçtiğin günlerde Bugün listende görünür${F.time ? " ve o saatte bildirim gelir" : ""}. 2 hafta sonra işe yarayıp yaramadığına birlikte bakarız.</p>
+    <div class="row mt2"><button class="btn ghost" data-a="bar-prev">‹ Geri</button><button class="btn grow" data-a="bar-save">Planı kur</button></div>
+    ${b.plan ? `<button class="btn ghost block mt" data-a="bar-plan-off">Planı kaldır</button>` : ""}
+    <button class="btn danger block mt" data-a="bar-del">Listeden çıkar</button><div style="height:12px"></div>`;
+}
+function barNewForm() {
+  return `<div class="row between"><h2>İsteyip yapamadığım</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <label class="f"><span>Ne?</span>${inp("title", "text", "Örn: Ahşap boyama")}</label>
+  <label class="f"><span>Sence neden yapamıyorsun?</span><div class="seg grid4">${Object.entries(BLOCKERS).map(([k, l]) => `<button data-a="seg" data-k="blocker" data-v="${k}" class="${F.blocker === k ? "on" : ""}">${l}</button>`).join("")}</div></label>
+  <button class="btn block mt2" data-a="bar-add">Ekle ve incele</button><div style="height:12px"></div>`;
+}
+function barNudgeCard() {
+  const bs = (S.barriers || []).filter((b) => b.status !== "birakildi");
+  const todo = bs.find((b) => !b.plan) || bs.find((b) => { const ps = barPlanStats(b); return ps && ps.plan >= 3 && ps.pct < 40; });
+  if (!todo || ![0, 3].includes(new Date().getDay()) || S.barSeen?.[dkey()]) return "";
+  return `<button class="card row mt" data-a="bar-open" data-id="${todo.id}" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:20px">🔍</span><div class="grow"><b>${esc(todo.title)}</b><div class="tiny muted">${todo.plan ? "Planın pek işlemedi; engeline tekrar bakalım mı?" : `"${BLOCKERS[todo.blocker]}" demiştin. 2 dakikada birlikte bakalım mı?`}</div></div><span class="muted">›</span></button>`;
 }
 
 function renderFit() {
@@ -2407,7 +2522,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.13</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.14</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2993,6 +3108,54 @@ const A = {
     closeSheet(); save(); render(); toast(n ? `${n} iş yeni günlerine taşındı` : "Plan aynı kaldı");
   },
   "repair-skip": () => { S.repairSeen ||= {}; S.repairSeen[dkey()] = 1; _plan = null; closeSheet(); save(); render(); },
+  "bar-new": () => { F = { title: "", blocker: "baslama" }; openSheet(barNewForm); },
+  "bar-add": () => {
+    const title = cap((F.title || "").trim()); if (!title) return toast("Ne olduğunu yaz");
+    const b = { id: uid(), title, blocker: F.blocker, created: dkey(), checks: [], plan: null, status: "acik" };
+    barriersEnsure().push(b); save(); render();
+    A["bar-open"]({ dataset: { id: b.id } });
+  },
+  "bar-open": (el) => {
+    const b = barById(el.dataset.id);
+    F = { bid: b.id, bp: 0, real: null, ev: null, why: b.why || "", obstacle: b.obstacle || "", days: [...(b.plan?.days || [1, 3, 5])], time: b.plan?.time || "", situation: b.plan?.situation || "", step: b.plan?.step || `${b.title}: sadece başla`, min: String(b.plan?.min || 10) };
+    S.barSeen ||= {}; S.barSeen[dkey()] = 1;
+    openSheet(barView, true);
+  },
+  "bar-real": (el) => {
+    const b = barById(F.bid), v = el.dataset.v;
+    if (v === "birak") {
+      if (!confirm(`"${b.title}" listeden çıkarılsın mı? Bu da bir karar; artık kafanda yer kaplamaz.`)) return;
+      b.status = "birakildi"; if (b.plan?.taskId) { const t = S.tasks.find((x) => x.id === b.plan.taskId); if (t) t.deletedAt = dkey(); }
+      addStat("irade", 5); grant(5, 2, "Net karar"); closeSheet(); render(); return;
+    }
+    F.real = v;
+    b.checks.push({ date: dkey(), stated: b.blocker, real: v, verdict: F.ev?.verdict || "" });
+    if (v === "unutma" && !F.time) F.time = "20:00";
+    if ((v === "baslama" || v === "mukemmel") && +F.min > 10) F.min = "10";
+    F.bp = 1; save(); rerenderSheet(); $("#sheet") && ($("#sheet").scrollTop = 0);
+  },
+  "bar-prev": () => { F.bp = Math.max(0, F.bp - 1); rerenderSheet(); },
+  "bar-next": () => { F.bp = 2; rerenderSheet(); $("#sheet") && ($("#sheet").scrollTop = 0); },
+  "bar-save": () => {
+    const b = barById(F.bid);
+    if (!F.days?.length) return toast("En az bir gün seç");
+    const stepTxt = cap((F.step || "").trim()) || `${b.title}: sadece başla`;
+    b.real = F.real || b.real || b.blocker; b.why = (F.why || "").trim(); b.obstacle = (F.obstacle || "").trim();
+    const days = [...F.days].sort();
+    let t = b.plan?.taskId && S.tasks.find((x) => x.id === b.plan.taskId);
+    const data = { title: stepTxt, icon: "🌱", cat: "kisisel", diff: +F.min <= 15 ? 1 : 2, type: days.length === 7 ? "daily" : "weekly", days: days.length === 7 ? [] : days, time: F.time || "", min: +F.min, barrierId: b.id, deletedAt: null, note: b.why };
+    if (t) Object.assign(t, data); else { t = { id: uid(), createdAt: dkey(), date: null, goal: null, ...data }; S.tasks.push(t); }
+    // testten gelen eski "haftada 3 gün" görevi varsa yerini bu plan alır
+    const lower = b.title.toLocaleLowerCase("tr");
+    S.tasks.forEach((x) => { if (x !== t && !x.deletedAt && !x.barrierId && x.icon === "🌱" && x.title.toLocaleLowerCase("tr").startsWith(lower)) x.deletedAt = dkey(); });
+    const first = !b.plan;
+    b.plan = { days, time: F.time || "", situation: F.situation || "", step: stepTxt, min: +F.min, from: dkey(), taskId: t.id };
+    closeSheet();
+    if (first) { addStat("irade", 15); grant(15, 8, "Eğer–o zaman planı"); } else save();
+    render(); toast("Plan kuruldu 🌱");
+  },
+  "bar-plan-off": () => { const b = barById(F.bid); const t = S.tasks.find((x) => x.id === b.plan?.taskId); if (t) t.deletedAt = dkey(); b.plan = null; closeSheet(); save(); render(); },
+  "bar-del": () => { const b = barById(F.bid); if (!confirm(`"${b.title}" listeden çıkarılsın mı?`)) return; b.status = "birakildi"; const t = S.tasks.find((x) => x.id === b.plan?.taskId); if (t) t.deletedAt = dkey(); closeSheet(); save(); render(); },
   ptab: (el) => { UI.planTab = el.dataset.v; render(); },
   "go-goals": () => { UI.tab = "tasks"; UI.planTab = "hedef"; closeSheet(); render(); scrollTo(0, 0); },
   "goal-new": () => { F = { gp: 0, title: "", type: "genel", stat: "zihin", outcome: "", deadline: addDaysK(dkey(), 90), weeklyMin: "180", days: [], tracks: "4", project: "", topics: "", features: "", parts: "", time: "" }; openSheet(goalWizard, true); },
