@@ -2338,7 +2338,7 @@ function startChecklist() {
   const items = [
     { ok: !!S.me?.done, ic: "🧭", t: "Karakter testini çöz", a: "persona-open" },
     { ok: !!S.notify?.enabled, ic: "🔔", t: "Bildirimleri aç", a: "go-me" },
-    { ok: !!cloud.user, ic: "☁️", t: "Buluta yedekle (hesap aç)", a: "go-me" },
+    { ok: !!cloud.user || (!cloud.ready && !!S.prefs.cloudSeen), ic: "☁️", t: "Buluta yedekle (hesap aç)", a: "go-me" },
     { ok: (S.goals || []).some((g) => g.status === "aktif"), ic: "🎯", t: "İlk hedefini parçalara böl", a: "go-goals" },
     { ok: !!S.school?.courses?.length, ic: "📚", t: "Ders programını ekle (öğrenciysen)", a: "go-school" },
   ];
@@ -2715,7 +2715,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.18</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.19</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -4051,7 +4051,12 @@ $("#tabbar").innerHTML = [
   ["today", "home", "Bugün"], ["tasks", "cal", "Plan"], null, ["fit", "dumb", "Gelişim"], ["me", "user", "Ben"],
 ].map((t) => t ? `<button data-tab="${t[0]}">${icon(t[1], "currentColor", 3)}<span>${t[2]}</span></button>`
   : `<button class="plus" data-a="quick" aria-label="Hızlı ekle">${icon("plus", "currentColor", 3)}</button>`).join("");
-initCloud({ get: () => S, apply: applyRemote, onChange: () => { pullInbox(); if (UI.tab === "me" && !sheetFn) render(); } });
+initCloud({ get: () => S, apply: applyRemote, onChange: () => {
+  if (cloud.user && !S.prefs.cloudSeen) { S.prefs.cloudSeen = 1; save(); }
+  if (!cloud.user && cloud.ready && S.prefs.cloudSeen) { S.prefs.cloudSeen = 0; save(); }
+  pullInbox();
+  if (!sheetFn) render();
+} });
 setInterval(() => { if (!document.hidden) pullInbox(); }, 60000);
 if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
 render();
