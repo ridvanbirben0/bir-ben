@@ -578,6 +578,7 @@ function render() {
   tb.querySelectorAll("button[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabOf));
   const map = { today: renderToday, tasks: renderTasks, fit: renderFit, rewards: renderRewards, wallet: renderWallet, garage: renderGarage, report: renderReport, me: renderMe };
   app.innerHTML = map[UI.tab]();
+  if (UI.tour != null) drawTour();
 }
 
 /* ---------- Karakter oluşturucu ---------- */
@@ -1188,6 +1189,7 @@ function renderToday() {
   ${reportCard()}
   ${focusOfWeek()}
   ${petAdoptCard()}
+  ${startChecklist()}
   ${!S.me?.done ? `<div class="card mt accent"><div class="label" style="color:var(--acc)">Karakter Oluşturma</div><b class="px-font" style="font-size:17px">Seni tanıyalım</b>
     <p class="small muted" style="margin:6px 0 10px">~10 dakikalık test: sınıfın, zayıf noktan, sana özel XP kuralları ve öneriler.${S.meDraft ? " Kaldığın yerden devam edebilirsin." : ""}</p>
     <button class="btn sm" data-a="persona-open">${S.meDraft ? "Devam et" : "Teste başla"}</button></div>` : ""}
@@ -2091,7 +2093,7 @@ function planSection() {
   const done = todaysTasks(k).filter((t) => comp[t.id] !== undefined);
   const over = plan.day.need > plan.day.avail && plan.sorted.length;
   const overdue = plan.sorted.filter((x) => x.overdue && x.kind === "once").length;
-  const head = `<div class="section-title"><h2>Bugün</h2><div class="row" style="gap:6px"><div class="seg tabs mini">${[["sira", "Sıra"], ["saat", "Saat"]].map(([v, l]) => `<button data-a="plan-mode" data-v="${v}" class="${mode === v ? "on" : ""}">${l}</button>`).join("")}</div>${plan.sorted.length > 1 ? `<button class="btn sm ghost" data-a="plan-why" style="padding:6px 10px">Neden?</button>` : ""}</div></div>`;
+  const head = `<div class="section-title planhead"><h2>Bugün</h2><div class="row" style="gap:6px"><div class="seg tabs mini">${[["sira", "Sıra"], ["saat", "Saat"]].map(([v, l]) => `<button data-a="plan-mode" data-v="${v}" class="${mode === v ? "on" : ""}">${l}</button>`).join("")}</div>${plan.sorted.length > 1 ? `<button class="btn sm ghost" data-a="plan-why" style="padding:6px 10px">Neden?</button>` : ""}</div></div>`;
   const warn = (overdue && !S.repairSeen?.[k]) || over
     ? `<div class="card mt warnbox"><div class="row"><div class="grow"><b>${overdue ? `Önceki günlerden ${overdue} iş kaldı` : "Bugün sığmıyor"}</b><div class="tiny muted">${over ? `~${hmGoal(plan.day.need)} iş var, boş vaktin ~${hmGoal(plan.day.avail)}. ` : ""}Hangisi hangi güne kaysın, birlikte bakalım.</div></div><button class="btn sm" data-a="plan-repair">Planı düzenle</button></div></div>` : "";
   if (mode === "saat") {
@@ -2249,6 +2251,84 @@ function barNudgeCard() {
   const todo = bs.find((b) => !b.plan) || bs.find((b) => { const ps = barPlanStats(b); return ps && ps.plan >= 3 && ps.pct < 40; });
   if (!todo || ![0, 3].includes(new Date().getDay()) || S.barSeen?.[dkey()]) return "";
   return `<button class="card row mt" data-a="bar-open" data-id="${todo.id}" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:20px">🔍</span><div class="grow"><b>${esc(todo.title)}</b><div class="tiny muted">${todo.plan ? "Planın pek işlemedi; engeline tekrar bakalım mı?" : `"${BLOCKERS[todo.blocker]}" demiştin. 2 dakikada birlikte bakalım mı?`}</div></div><span class="muted">›</span></button>`;
+}
+
+/* ---------- Kullanım kılavuzu (tanıtım turu) ---------- */
+const TOUR = [
+  { tab: "today", title: "Bir Ben'e hoş geldin 👋", text: "Burası hayatını bir oyun gibi yönettiğin yer: görevleri bitirdikçe XP kazanır, level atlar, karakterini ve odanı geliştirirsin. 1 dakikalık turda her şeyin yerini göstereyim." },
+  { tab: "today", sel: ".room", title: "Karakterin ve odan", text: "Level, seri ve kalkanın burada. Level atladıkça odana eşya gelir; Level 4'te bir evcil hayvan seni bekliyor. Karakterine dokunarak görünüşünü değiştirebilirsin." },
+  { tab: "today", sel: ".planhead", title: "Bugünün planı", text: "Görevlerin önem, son tarih ve süreye göre sıralanır: 1 numaradan başla. \"Neden?\" sıranın sebebini, \"Saat\" ise günü derslerinin arasına saat saat yerleştirilmiş hâlini gösterir." },
+  { tab: "today", sel: ".quest[data-a=toggle]", title: "Tikle, XP kazan", text: "Bir görevi bitirince üstüne dokun. Yanlışlıkla mı dokundun? Altta 5 saniye \"Geri al\" çıkar. Günün %60'ını bitirirsen serin devam eder." },
+  { tab: "today", sel: "#tabbar .plus", title: "Hızlı ekle", text: "Ortadaki ＋ ile görev, harcama, ödül gibi şeyleri hızlıca eklersin. Görev eklerken \"ne kadar sürer\" ve \"önemli mi\" dersen planlayıcı daha iyi sıralar." },
+  { tab: "tasks", planTab: "hafta", sel: ".seg.tabs", title: "Plan sekmesi", text: "Hafta: günlerin ajandası. Görev: bütün görevlerin. Hedef: büyük hedeflerin. Okul: ders programı, devamsızlık, sınavlar. Proje: kendi projelerin." },
+  { tab: "tasks", planTab: "hedef", sel: "[data-a=goal-new]", title: "Hedefler", text: "3 aylık bir hedef ekle; birkaç soruyla birlikte parçalara bölelim. Uygulama son tarihe yetişip yetişmeyeceğini hesaplar ve her gün sıradaki adımı önerir. Altta \"isteyip yapamadıkların\" için engel analizi var." },
+  { tab: "tasks", planTab: "okul", sel: ".seg.tabs button[data-v=okul]", title: "Okul", text: "Ders programını, dönem tarihlerini ve sınavlarını gir. Derse gittiğini işaretlersin; uygulama kaç saat daha kaçırabileceğini ve sınavlara kaç gün kaldığını söyler, sınav hazırlığını plana ekler." },
+  { tab: "fit", fitTab: "spor", sel: ".seg.tabs", title: "Gelişim", text: "Spor: kısa bir testle sana özel ev antrenmanı ve koşu takibi. Uyku: yatış/kalkış ve uyku hesaplayıcı. İlaç: hatırlatıcı. Özgürlük: sigara, sosyal medya gibi alışkanlıklardan uzaklaşma (cezasız)." },
+  { tab: "me", sel: "[data-a=go-wallet]", title: "Ben", text: "Karakter testi (uygulamayı sana göre ayarlar), haftalık rapor, Cüzdan, Garaj, Odam ve ayarlar burada. Bildirimleri ve bulut yedeğini de buradan açarsın." },
+  { tab: "today", final: true, title: "Başlamak için 3 şey", text: "" },
+];
+function tourStart(i = 0) { UI.tour = i; tourGo(); }
+function tourGo() {
+  const st = TOUR[UI.tour];
+  if (!st) return tourEnd();
+  closeSheet?.();
+  UI.tab = st.tab;
+  if (st.planTab) UI.planTab = st.planTab;
+  if (st.fitTab) UI.fitTab = st.fitTab;
+  render();
+  scrollTo(0, 0);
+  drawTour();
+}
+function tourEnd() {
+  UI.tour = null; S.prefs.tourDone = 1; save();
+  document.getElementById("tour")?.remove();
+  render(); scrollTo(0, 0);
+}
+function drawTour() {
+  document.getElementById("tour")?.remove();
+  if (UI.tour == null) return;
+  const st = TOUR[UI.tour], n = TOUR.length;
+  const el = document.createElement("div");
+  el.id = "tour";
+  const target = st.sel ? document.querySelector(st.sel) : null;
+  const body = st.final ? `<ul class="list-plain small" style="margin:6px 0 0">
+      <li>🧭 <b>Karakter testini çöz</b> (~10 dk): sınıfın, XP kuralların ve sana özel öneriler çıkar.</li>
+      <li>🔔 <b>Ben → Bildirimler:</b> ders, ilaç, görev hatırlatmaları için.</li>
+      <li>☁️ <b>Ben → Bulut:</b> hesap aç; verilerin telefon değişse de kaybolmaz.</li></ul>
+      <p class="tiny muted" style="margin:8px 0 0">Bu turu istediğin zaman Ben → 📖 Kullanım kılavuzu'ndan tekrar açabilirsin.</p>` : `<p style="margin:6px 0 0;font-size:15px;line-height:1.45">${st.text}</p>`;
+  el.innerHTML = `<div class="tour-block"></div>${target ? `<div class="tour-spot"></div>` : ""}
+    <div class="tour-card"><div class="row between"><span class="label">${UI.tour + 1} / ${n}</span><button class="tour-skip" data-a="tour-end">Turu geç</button></div>
+      <b class="px-font" style="font-size:16.5px;display:block;margin-top:6px">${st.title}</b>${body}
+      <div class="row mt">${UI.tour ? `<button class="btn ghost" data-a="tour-prev">‹ Geri</button>` : ""}<button class="btn grow" data-a="${st.final ? (S.me?.done ? "tour-end" : "tour-test") : "tour-next"}">${st.final ? (S.me?.done ? "Bitir" : "Teste başla 🧭") : "İleri ›"}</button></div></div>`;
+  if (!target) el.classList.add("dim");
+  document.body.appendChild(el);
+  if (target) {
+    target.scrollIntoView({ block: "center", behavior: "instant" });
+    const place = () => {
+      const r = target.getBoundingClientRect(), pad = 6;
+      const spot = el.querySelector(".tour-spot"), card = el.querySelector(".tour-card");
+      Object.assign(spot.style, { left: r.left - pad + "px", top: r.top - pad + "px", width: r.width + pad * 2 + "px", height: r.height + pad * 2 + "px" });
+      const low = r.top + r.height / 2 > innerHeight * 0.55;
+      card.classList.toggle("top", low);
+    };
+    requestAnimationFrame(place); setTimeout(place, 120);
+  }
+}
+function startChecklist() {
+  if (S.prefs.checklistDone) return "";
+  const items = [
+    { ok: !!S.me?.done, ic: "🧭", t: "Karakter testini çöz", a: "persona-open" },
+    { ok: !!S.notify?.enabled, ic: "🔔", t: "Bildirimleri aç", a: "go-me" },
+    { ok: !!cloud.user, ic: "☁️", t: "Buluta yedekle (hesap aç)", a: "go-me" },
+    { ok: (S.goals || []).some((g) => g.status === "aktif"), ic: "🎯", t: "İlk hedefini parçalara böl", a: "go-goals" },
+    { ok: !!S.school?.courses?.length, ic: "📚", t: "Ders programını ekle (öğrenciysen)", a: "go-school" },
+  ];
+  const done = items.filter((x) => x.ok).length;
+  if (done === items.length) return "";
+  return `<div class="card mt"><div class="row between"><div class="label">Başlangıç · ${done}/${items.length}</div><button class="tour-skip" data-a="checklist-hide">Gizle</button></div>
+    <div class="progress-mini mt"><div style="width:${Math.round((done / items.length) * 100)}%"></div></div>
+    <ul class="list-plain" style="margin-top:8px">${items.map((x) => `<li class="row between small" ${x.ok ? "" : `data-a="${x.a}"`} style="cursor:${x.ok ? "default" : "pointer"}"><span>${x.ic} ${x.ok ? `<s class="muted">${x.t}</s>` : `<b>${x.t}</b>`}</span><span class="${x.ok ? "green" : "muted"}">${x.ok ? "✓" : "›"}</span></li>`).join("")}</ul>
+    <button class="btn ghost sm block mt" data-a="tour-start">📖 Uygulamayı tanı (1 dk)</button></div>`;
 }
 
 function renderFit() {
@@ -2490,6 +2570,7 @@ function renderMe() {
   ${S.me?.done ? `<button class="card row mt" data-a="card-open" style="width:100%;text-align:left;color:var(--ink)"><div class="grow"><div class="label">Sınıf</div><b class="px-font" style="font-size:18px;color:var(--acc)">${CLASSES[S.me.cls].name}</b>${S.me.weakness ? `<div class="tiny muted">Zayıf nokta: ${BLOCKERS[S.me.weakness]}</div>` : ""}</div><span class="muted px-font">Karakter kartı ›</span></button>`
     : `<button class="card row mt accent" data-a="persona-open" style="width:100%;text-align:left;color:var(--ink)"><div class="grow"><b class="px-font" style="font-size:16px">Karakter Oluşturma testi</b><div class="tiny muted">Sınıfını ve sana özel kuralları öğren</div></div><span class="muted px-font">›</span></button>`}
   <button class="card row mt" data-a="go-rewards" style="width:100%;text-align:left;color:var(--ink)"><span style="color:var(--acc)">${icon("gift", "currentColor", 3)}</span><div class="grow"><b class="px-font" style="font-size:16px">Ödüller</b><div class="tiny muted">${S.gold} altın · ${openRewards} ödül alınabilir</div></div><span class="muted px-font">›</span></button>
+  <button class="card row mt" data-a="tour-start" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">📖</span><div class="grow"><b class="px-font" style="font-size:16px">Kullanım kılavuzu</b><div class="tiny muted">Uygulamayı ekran ekran tanıtan 1 dakikalık tur</div></div><span class="muted px-font">›</span></button>
   <button class="card row mt" data-a="go-wallet" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">💰</span><div class="grow"><b class="px-font" style="font-size:16px">Cüzdan</b><div class="tiny muted">${S.wallet && (S.wallet.income.length || S.wallet.fixed.length) ? `Bu ay kalan: ${money(monthSummary(S.wallet, dkey()).left)}` : "Gelir, gider, borç, istek listesi"}</div></div><span class="muted px-font">›</span></button>
   <button class="card row mt" data-a="go-garage" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">🏍️</span><div class="grow"><b class="px-font" style="font-size:16px">Garaj</b><div class="tiny muted">${S.garage?.vehicles.length ? (alerts(S.garage, dkey()).length ? `${alerts(S.garage, dkey()).length} hatırlatma var` : `${esc(S.garage.vehicles[0].name)} · ${fmtKm(S.garage.vehicles[0].km)}`) : "Motor bakımı, sigorta, muayene"}</div></div><span class="muted px-font">›</span></button>
   <button class="card row mt" data-a="room-open" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">🏠</span><div class="grow"><b class="px-font" style="font-size:16px">Odam</b><div class="tiny muted">${unlockedItems(S, levelInfo(S.xp).level).length}/${ITEMS.length} eşya${S.pet ? " · " + esc(S.pet.name) : ""}</div></div><span class="muted px-font">›</span></button>
@@ -2522,7 +2603,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.14</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.15</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2635,6 +2716,7 @@ const A = {
     save();
     render();
     confetti();
+    setTimeout(() => tourStart(0), 900);
   },
   /* görevler */
   toggle: (el) => toggleTask(el.dataset.id),
@@ -3627,10 +3709,19 @@ const A = {
     render();
   },
   "go-rewards": () => { UI.tab = "rewards"; render(); scrollTo(0, 0); },
+  "tour-start": () => tourStart(0),
+  "tour-next": () => { UI.tour++; tourGo(); },
+  "tour-prev": () => { UI.tour = Math.max(0, UI.tour - 1); tourGo(); },
+  "tour-end": () => tourEnd(),
+  "tour-test": () => { tourEnd(); A["persona-open"](); },
+  "checklist-hide": () => { S.prefs.checklistDone = 1; save(); render(); },
+  "go-school": () => { UI.tab = "tasks"; UI.planTab = "okul"; render(); scrollTo(0, 0); },
   "go-me": () => { UI.tab = "me"; render(); scrollTo(0, 0); },
   quick: () => {
-    openSheet(() => `<h2>Hızlı ekle</h2><div class="quick mt">
+    openSheet(() => `<div class="row between"><h2>Hızlı ekle</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div><div class="quick mt">
       <button data-a="add-task"><b>Görev</b><span>Yeni alışkanlık ya da iş</span></button>
+      <button data-a="goal-new"><b>Hedef</b><span>Büyük hedefi parçalara böl</span></button>
+      <button data-a="tx-new" data-v="gider"><b>Harcama</b><span>Cüzdana hızlı kayıt</span></button>
       <button data-a="focus-open"><b>Odak modu</b><span>15-60 dk derin çalışma</span></button>
       <button data-a="add-reward"><b>Ödül</b><span>Kendine söz ver</span></button>
       <button data-a="quick-workout"><b>Antrenman</b><span>${S.fitness.program ? "Sıradakini başlat" : "Önce test yap"}</span></button>
