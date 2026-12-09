@@ -321,6 +321,7 @@ async function hook(token: string, event: string, km = "") {
   if (!token || token.length < 16) return json({ ok: false, error: "token" }, 400);
   const { data: row } = await db.from("user_state").select("user_id, data").eq("data->notify->>hookToken", token).maybeSingle();
   if (!row) return json({ ok: false, error: "token bulunamadı" }, 404);
+  if (event === "ping") return json({ ok: true, pong: true });
   if (event === "run") {
     const v = parseFloat(String(km).replace(",", ".").replace(/[^0-9.]/g, ""));
     if (!(v > 0 && v < 100)) return json({ ok: false, error: "km" }, 400);
@@ -331,6 +332,8 @@ async function hook(token: string, event: string, km = "") {
     await db.from("inbox").insert({ user_id: row.user_id, kind: event });
     return json({ ok: true, logged: event });
   }
+  // Instagram süresi için uygulamaya da bildir
+  if (event === "open" || event === "close") await db.from("inbox").insert({ user_id: row.user_id, kind: "ig:" + event });
   const cfg = settingsOf(row.data).ig;
   await db.from("push_queue").delete().eq("user_id", row.user_id).eq("tag", "ig").eq("sent", false);
   if (event === "close") return json({ ok: true, cleared: true });

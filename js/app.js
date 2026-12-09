@@ -16,7 +16,8 @@ import { PETS, PET_COLORS, PET_UNLOCK, petSVG, ITEMS, itemSVG, unlockedItems, pe
 import { GTYPES, DUR, templateFor, totalMin as gTotal, doneMin as gDone, progress as gProgress, spreadDue, feasibility, pace as gPace, nextSteps, urgency, newGoal, daysBetween as gDays, hm as gHm, ms as goalMs, step as goalStepNew } from "./goals.js";
 import { estMin, order as planOrder, buildDay, repairProposal, toMin as toMinP, fmt as fmtP } from "./planner.js";
 import { COMB, STRATEGY, SITUATIONS, evidence } from "./barriers.js";
-import { sb, cloud, initCloud, schedulePush, pull, signIn, signUp, signOut, fn, FN } from "./cloud.js";
+import { parsePlan, SAMPLE as TP_SAMPLE } from "./nlp.js";
+import { sb, cloud, initCloud, schedulePush, pull, push as cloudPush, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -228,7 +229,7 @@ function todaysTasks(k = dkey()) {
   const list = S.tasks.filter((t) => !t.deletedAt && scheduledOn(t, k));
   // gecikmiş tek seferlik görevler bugün de görünsün
   S.tasks.forEach((t) => {
-    if (!t.deletedAt && t.type === "once" && t.date < k && !t.doneAt && !list.includes(t)) list.push({ ...t, overdue: true });
+    if (!t.deletedAt && t.type === "once" && t.date < k && !t.doneAt && !list.includes(t)) list.push({ ...t, overdue: (t.due || t.date) < k });
   });
   return list;
 }
@@ -997,7 +998,7 @@ function freeCheckinForm() {
   ${fr.on.sigara ? `<div class="card mt"><div class="row between"><b>${TRACKERS.sigara.icon} Sigara</b><span class="tiny muted">Hedef: en fazla ${cigTarget(fr.cfg.sigara, k)}</span></div><div class="mt" style="margin-top:10px">${step("cig", "adet")}</div></div>` : ""}
   ${fr.on.alkol ? `<div class="card mt"><div class="row between"><b>${TRACKERS.alkol.icon} Alkol</b><span class="tiny muted">0 = alkolsüz gün</span></div><div class="mt" style="margin-top:10px">${step("alc", "kadeh / şişe")}</div></div>` : ""}
   ${fr.on.sosyal ? `<div class="card mt"><div class="row between"><b>${TRACKERS.sosyal.icon} Sosyal medya</b><span class="tiny muted">Hedef: ${fr.cfg.sosyal.goalMin} dk</span></div>
-    <p class="tiny muted" style="margin:6px 0 8px">Ayarlar → Ekran Süresi'nden bugünkü toplamı bakabilirsin.</p>${seg("soc", [["15", "≤15"], ["30", "30"], ["60", "60"], ["90", "90"], ["120", "120"], ["180", "180+"]], F.soc)}</div>` : ""}
+    <p class="tiny muted" style="margin:6px 0 8px">${F.igAuto ? `📲 Kestirmeye göre bugün Instagram'da <b>${F.igAuto} dk</b> geçirdin (diğer uygulamalar hariç).` : "Ayarlar → Ekran Süresi'nden bugünkü toplamı bakabilirsin."}</p>${seg("soc", [["15", "≤15"], ["30", "30"], ["60", "60"], ["90", "90"], ["120", "120"], ["180", "180+"]], F.soc)}</div>` : ""}
   ${fr.on.kalkan ? `<div class="card mt"><b>${TRACKERS.kalkan.icon} ${esc(tl("kalkan"))}</b><div class="mt" style="margin-top:10px">${seg("kal", [["temiz", "Temiz gün"], ["kayma", "Kaydım"]], F.kal)}</div>
     ${F.kal === "kayma" ? `<p class="tiny muted" style="margin:8px 0 0">Olur. Seri sıfırlanır ama en uzun serin rekor olarak kalır. Yarın yeni bir gün.</p>` : ""}</div>` : ""}
   <button class="btn block mt2" data-a="free-save">Kaydet</button><div style="height:12px"></div>`;
@@ -1408,7 +1409,7 @@ function sleepShortcutForm() {
   </ol>
   <label class="f"><span>YATTIM linki</span><div class="row"><input type="text" readonly value="${esc(u("sleep"))}"><button class="btn sm cyan" data-a="copy" data-v="${esc(u("sleep"))}">Kopyala</button></div></label>
   <label class="f"><span>UYANDIM linki</span><div class="row"><input type="text" readonly value="${esc(u("wake"))}"><button class="btn sm cyan" data-a="copy" data-v="${esc(u("wake"))}">Kopyala</button></div></label>
-  <p class="tiny muted">1 saatten kısa ya da 16 saatten uzun kayıtlar yok sayılır. Linkler Instagram linkleriyle aynı gizli anahtarı kullanır.</p><div style="height:12px"></div>`;
+  <p class="tiny muted">1 saatten kısa ya da 16 saatten uzun kayıtlar yok sayılır. Linkler Instagram linkleriyle aynı gizli anahtarı kullanır.</p>${hookDiag()}<div style="height:12px"></div>`;
 }
 
 function renderMeds() {
@@ -1454,8 +1455,23 @@ async function pullInbox() {
     const all = (r?.events || []).map((e) => ({ kind: e.kind, at: Date.parse(e.at) }));
     if (!all.length) return;
     // NRC koşuları: günün son toplamı geçerli
+    S.inboxLog = [...all.map((e) => ({ k: e.kind, at: e.at })), ...(S.inboxLog || [])].slice(0, 20);
+    const ig = all.filter((e) => e.kind.startsWith("ig:")).sort((a, b) => a.at - b.at);
+    if (ig.length) {
+      S.igLog ||= { open: null, min: {} };
+      for (const e of ig) {
+        if (e.kind === "ig:open") S.igLog.open = e.at;
+        else if (S.igLog.open && e.at > S.igLog.open) {
+          // oturumu günlere böl, kapanış kaçtıysa en fazla 3 saat say
+          let a = S.igLog.open; const b = Math.min(e.at, a + 3 * 3600000);
+          while (a < b) { const d = new Date(a); const k = dkey(d); const end = Math.min(b, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime()); S.igLog.min[k] = Math.round((S.igLog.min[k] || 0) + (end - a) / 60000); a = end; }
+          S.igLog.open = null;
+        }
+      }
+      save();
+    }
     const runs = all.filter((e) => e.kind.startsWith("run:"));
-    const evs = all.filter((e) => !e.kind.startsWith("run:"));
+    const evs = all.filter((e) => !e.kind.startsWith("run:") && !e.kind.startsWith("ig:"));
     const perDay = {};
     for (const e of runs) perDay[dkey(new Date(e.at))] = parseFloat(e.kind.slice(4));
     for (const [d, km0] of Object.entries(perDay)) {
@@ -2048,7 +2064,7 @@ function planItems(k = dkey()) {
     if (comp[t.id] !== undefined) continue;
     const g = t.goal && goalById(t.goal);
     let kind = t.type === "once" ? "once" : t.type === "range" ? "range" : "recurring", dl = null;
-    if (t.type === "once") dl = { date: t.date || k, label: "" };
+    if (t.type === "once") dl = { date: t.due || t.date || k, label: t.due ? "Son tarih" : "" };
     if (t.type === "range") dl = { date: addDaysK(t.to, 1), label: t.examId ? "Sınav" : "Bitiş" };
     if (t.goalStep) { const f = findStep(t.goalStep); const d = [f?.m.due, f?.g.deadline].filter(Boolean).sort()[0]; if (d) dl = { date: d, label: f.g.title }; }
     if (kind === "recurring") dl = { date: k, label: "" };
@@ -2343,6 +2359,74 @@ function delChoiceView() {
   <button class="btn block mt opt ghost" data-a="del-do" data-v="all" style="border-color:var(--warn)"><b>Hiç eklenmemiş gibi sil</b><br><span class="small muted">Eklendiği ${fmtDate(created).split(" ").slice(0, 2).join(" ")} gününden beri her yerden kalkar: kaçırılan günler, seri ve rapor yeniden hesaplanır. Kazandığın XP ve altın kalır.</span></button>
   <p class="tiny muted mt">Geçmişte bu görev yüzünden düşen altın cezaları geri gelmez.</p><div style="height:12px"></div>`;
 }
+/* ---------- Metinden plan ---------- */
+const COURSE_ALIASES = { materials: ["materyal", "malzeme"], economics: ["ekonomi"], electromagnetic: ["emt", "elektromanyetik", "em teori"], türk: ["tdl", "türkçe"], circuit: ["devre"], mathematics: ["matematik", "mat"], physics: ["fizik"] };
+const EXAM_POSS = { final: "finali", vize: "vizesi", but: "bütünlemesi", quiz: "quizi", proje: "proje teslimi" };
+function examCtx() {
+  const out = [];
+  for (const e of S.school?.exams || []) {
+    const c = S.school.courses.find((x) => x.id === e.courseId);
+    if (!c || e.date < dkey()) continue;
+    const code = (c.code || "").toLocaleLowerCase("tr"), name = (c.name || "").toLocaleLowerCase("tr");
+    const keys = new Set([code, code.replace(/\s+/g, ""), code.split(/\s+/)[0], ...name.split(/[^a-zçğıöşü]+/).filter((w) => w.length >= 4)]);
+    for (const [k, al] of Object.entries(COURSE_ALIASES)) if (name.includes(k)) al.forEach((a) => keys.add(a));
+    out.push({ id: e.id, kind: e.kind, date: e.date, label: `${c.code || c.name} ${EXAM_POSS[e.kind] || "sınavı"}`, keys: [...keys].filter(Boolean) });
+  }
+  return out;
+}
+const STAT_OF_CAT = { ders: "zihin", spor: "beden", saglik: "beden", ev: "duzen", proje: "zanaat", takim: "zanaat", kisisel: "ruh", diger: "duzen" };
+function textPlanView() {
+  const items = F.items;
+  const chip = (t) => `<span class="chip">${t}</span>`;
+  const dayTxt = (k) => (k === dkey() ? "Bugün" : k === addDaysK(dkey(), 1) ? "Yarın" : fmtDate(k).split(" ").slice(0, 3).join(" "));
+  return `<div class="row between"><h2>✍️ Metinden plan</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  ${!items ? `<p class="small muted">Aklındakileri düz yazıyla yaz; tarihleri, saatleri, süreleri, tekrarları ve önemini ben ayıklayayım. Her satır ya da cümle ayrı bir iş olur.</p>
+    <textarea data-in="txt" rows="8" placeholder="Örn: Cumaya kadar burs başvurusunu bitir, önemli.&#10;Her salı ve perşembe akşam 8'de 1 saat EP vokal çalış.&#10;EMT finaline kadar 6 konu var, her biri 2 saat.">${esc(F.txt || "")}</textarea>
+    <div class="row mt"><button class="btn ghost sm" data-a="tp-sample">Örnek doldur</button><span class="grow"></span></div>
+    <button class="btn block mt2" data-a="tp-parse">Anla →</button>
+    <details class="mt2"><summary class="small muted" style="font-weight:700">Neleri anlıyorum?</summary><ul class="list-plain small" style="margin-top:6px">
+      <li>📅 bugün, yarın, cuma, haftaya salı, 15 Ocak, 25.12, ay sonu, "cumaya kadar", "EMT finaline kadar"</li>
+      <li>⏰ 15:30, saat 3'te, akşam 8'de, sabahları</li><li>⏱ 2 saat, 45 dk, yarım saat, "her biri 90 dk"</li>
+      <li>🔁 her gün, hafta içi, her salı ve perşembe, haftada 3 kez</li><li>⭐ önemli, acil</li>
+      <li>🎯 "6 konu", "8 deneme" gibi sayılı işler son tarihle birlikte <b>parçalı hedef</b> olur</li>
+      <li>"… sonra …" aynı güne sıralanır. Anlamadığım kısmı işaretlerim, sen düzeltirsin.</li></ul></details>`
+  : `<p class="small muted">Böyle anladım. Başlıkları düzeltebilir, istemediğini çıkarabilirsin; ayrıntıları ekledikten sonra da değiştirebilirsin.</p>
+    ${items.map((it, i) => `<div class="card mt ${it.unknown ? "warnbox" : ""}" style="${it.off ? "opacity:.45" : ""}">
+      <div class="row"><span style="font-size:20px">${it.kind === "goal" ? "🎯" : it.icon}</span><input type="text" class="grow" data-ti="${i}" value="${esc(it.title)}" style="font-weight:700"><button class="icon-btn" data-a="tp-off" data-i="${i}" aria-label="${it.off ? "Geri al" : "Çıkar"}">${it.off ? "↺" : "✕"}</button></div>
+      <div class="chips" style="margin-top:8px">
+        ${it.kind === "goal" ? chip(`Hedef · ${it.qty} adım × ${hmGoal(it.perMin)}`) : ""}
+        ${it.kind === "task" ? (it.type === "daily" ? chip("🔁 Her gün") : it.type === "weekly" ? chip("🔁 " + it.days.map((d) => DAYS[d]).join(" ")) : chip("📅 " + dayTxt(it.date))) : ""}
+        ${it.due ? chip("⏳ Son: " + dayTxt(it.due)) : ""}${it.time ? chip("⏰ " + it.time) : ""}${it.min && it.kind === "task" ? chip("⏱ " + hmGoal(it.min)) : ""}${it.imp ? chip("⭐ Önemli") : ""}
+        ${chip((CATS[it.cat]?.label || it.cat))}
+      </div>${it.notes.length ? `<div class="tiny" style="margin-top:6px;color:${it.unknown ? "var(--warn)" : "var(--muted)"}">${it.notes.map(esc).join(" · ")}</div>` : ""}</div>`).join("")}
+    <div class="row mt2"><button class="btn ghost" data-a="tp-back">‹ Metne dön</button><button class="btn grow" data-a="tp-add">Ekle (${items.filter((x) => !x.off).length})</button></div>`}
+  <div style="height:12px"></div>`;
+}
+function tpCreate(it) {
+  const today = dkey();
+  if (it.kind === "goal") {
+    const total = it.qty * it.perMin;
+    const deadline = it.due || addDaysK(today, 30);
+    const weeks = Math.max(1, gDays(today, deadline) / 7);
+    const g = newGoal({ title: cap(it.title), type: it.examId ? "sinav" : "genel", stat: STAT_OF_CAT[it.cat] || "zihin", deadline, weeklyMin: Math.max(60, Math.ceil(total / weeks / 30) * 30), examId: it.examId || null, outcome: "",
+      milestones: [goalMs("Adımlar", it.steps.map((st) => goalStepNew(st, it.perMin)))] }, today);
+    S.goals ||= []; S.goals.push(g); spreadDue(g, today);
+    return "hedef";
+  }
+  S.tasks.push({ id: uid(), title: cap(it.title), icon: it.icon, cat: it.cat, diff: it.diff, type: it.type === "daily" ? "daily" : it.type === "weekly" ? "weekly" : "once",
+    days: it.type === "weekly" ? it.days : [], date: it.type === "once" ? it.date || today : null, due: it.due || "", time: it.time || "", min: it.min || 0, imp: !!it.imp, createdAt: today, goal: null });
+  return "görev";
+}
+
+
+function hookDiag() {
+  const names = { sleep: "🌙 Yattım", wake: "☀️ Uyandım", "ig:open": "📱 Instagram açıldı", "ig:close": "📱 Instagram kapandı" };
+  const log = (S.inboxLog || []).slice(0, 6);
+  return `<div class="card mt"><div class="row between"><b>Bağlantı kontrolü</b><button class="btn sm ghost" data-a="hook-test">Dene</button></div>
+    <div class="tiny muted" style="margin-top:6px">${UI.hookTest || "Kestirme linkinin sunucuda tanındığını kontrol eder."}</div>
+    <div class="label mt">Son gelen olaylar</div>${log.length ? `<ul class="list-plain small" style="margin-top:4px">${log.map((e) => `<li class="row between"><span>${names[e.k] || (e.k.startsWith("run:") ? "🏃 Koşu " + e.k.slice(4) + " km" : e.k)}</span><span class="muted">${fmtShort(dkey(new Date(e.at)))} ${hm(new Date(e.at))}</span></li>`).join("")}</ul>`
+      : `<p class="tiny muted" style="margin:4px 0 0">Henüz bir olay gelmedi. Kestirme çalıştıktan sonra uygulamayı açtığında burada görünür (en geç 1 dk).</p>`}</div>`;
+}
 function renderFit() {
   UI.fitTab ||= "spor";
   const tabs = [["spor", "Spor"], ["uyku", "Uyku"], ["ilac", "İlaç"], ["ozgurluk", "Özgürlük"]];
@@ -2615,7 +2699,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.16</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.17</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2663,6 +2747,8 @@ function notifyForm() {
   <label class="f"><span>AÇILIŞ linki</span><div class="row"><input type="text" readonly value="${esc(hookUrl("open"))}"><button class="btn sm cyan" data-a="copy" data-v="${esc(hookUrl("open"))}">Kopyala</button></div></label>
   <label class="f"><span>KAPANIŞ linki</span><div class="row"><input type="text" readonly value="${esc(hookUrl("close"))}"><button class="btn sm cyan" data-a="copy" data-v="${esc(hookUrl("close"))}">Kopyala</button></div></label>
   <p class="tiny muted">Bu linkler sana özel, kimseyle paylaşma. Yenilemek istersen: <a href="#" data-a="hook-new" style="color:var(--cyan)">yeni link üret</a></p>
+  <p class="tiny muted">Instagram'ı açıp kapattığın anlar ayrıca uygulamaya da düşer; Özgürlük'te günlük Instagram süren otomatik hesaplanır.</p>
+  ${hookDiag()}
   <button class="btn ghost block mt" data-a="push-off">Bildirimleri kapat</button>
   <div style="height:20px"></div>`;
 }
@@ -2996,6 +3082,16 @@ const A = {
     Object.assign(S.notify.ig, { enabled: F.igOn === "1", start: F.igStart || "12:00", end: F.igEnd || "15:00", limit: +F.igLimit || 20 });
     save(); closeSheet(); render(); toast("Kaydedildi ✓");
   },
+  "hook-test": async () => {
+    if (!S.notify.hookToken) { UI.hookTest = "❌ Henüz bir Kestirme anahtarın yok; önce linki kopyala."; return rerenderSheet(); }
+    UI.hookTest = "Kontrol ediliyor…"; rerenderSheet();
+    try {
+      if (cloud.user) await cloudPush();
+      const r = await fetch(`${FN}?a=hook&t=${S.notify.hookToken}&e=ping`).then((x) => x.json());
+      UI.hookTest = r.ok ? "✅ Link çalışıyor; Kestirmeden gelen olaylar uygulamaya düşecek." : r.error === "token bulunamadı" ? "❌ Sunucu bu linki tanımıyor. Ben → Bulut'tan 'Şimdi senkronize et' de, sonra tekrar dene." : "❌ " + (r.error || "Bilinmeyen hata");
+    } catch { UI.hookTest = "❌ Sunucuya ulaşılamadı (internet?)."; }
+    pullInbox(); rerenderSheet();
+  },
   "hook-new": () => { if (confirm("Yeni link üretilsin mi? Kestirmelerdeki linkleri de güncellemen gerekir.")) { S.notify.hookToken = newToken(); save(); rerenderSheet(); } },
   copy: async (el) => {
     try { await navigator.clipboard.writeText(el.dataset.v); toast("📋 Kopyalandı"); }
@@ -3125,7 +3221,7 @@ const A = {
   "free-checkin": (el) => {
     freeEnsure();
     const k = el.dataset.k || dkey(), v = S.free.log[k] || {};
-    F = { day: k, cig: v.sigara ?? (S.free.on.sigara ? cigTarget(S.free.cfg.sigara, k) : 0), alc: v.alkol ?? 0, soc: v.sosyal != null ? String(v.sosyal) : "", kal: v.kalkan || "" };
+    F = { day: k, cig: v.sigara ?? (S.free.on.sigara ? cigTarget(S.free.cfg.sigara, k) : 0), alc: v.alkol ?? 0, soc: v.sosyal != null ? String(v.sosyal) : S.igLog?.min?.[k] ? String([15, 30, 60, 90, 120, 180].find((x) => x >= S.igLog.min[k]) || 180) : "", kal: v.kalkan || "", igAuto: S.igLog?.min?.[k] || 0 };
     openSheet(freeCheckinForm, true);
   },
   step: (el) => { const k = el.dataset.k; F[k] = Math.max(0, (+F[k] || 0) + +el.dataset.v); rerenderSheet(); },
@@ -3261,6 +3357,24 @@ const A = {
   },
   "bar-plan-off": () => { const b = barById(F.bid); const t = S.tasks.find((x) => x.id === b.plan?.taskId); if (t) t.deletedAt = dkey(); b.plan = null; closeSheet(); save(); render(); },
   "bar-del": () => { const b = barById(F.bid); if (!confirm(`"${b.title}" listeden çıkarılsın mı?`)) return; b.status = "birakildi"; const t = S.tasks.find((x) => x.id === b.plan?.taskId); if (t) t.deletedAt = dkey(); closeSheet(); save(); render(); },
+  "text-plan": () => { F = { txt: "", items: null }; openSheet(textPlanView, true); },
+  "tp-sample": () => { F.txt = TP_SAMPLE; rerenderSheet(); },
+  "tp-parse": () => {
+    if (!String(F.txt || "").trim()) return toast("Bir şeyler yaz");
+    F.items = parsePlan(F.txt, { today: dkey(), exams: examCtx() });
+    if (!F.items.length) return toast("Bir iş çıkaramadım; biraz daha açık yazar mısın?");
+    rerenderSheet(); $("#sheet") && ($("#sheet").scrollTop = 0);
+  },
+  "tp-back": () => { F.items = null; rerenderSheet(); },
+  "tp-off": (el) => { const it = F.items[+el.dataset.i]; it.off = !it.off; rerenderSheet(); },
+  "tp-add": () => {
+    const list = F.items.filter((x) => !x.off && x.title.trim());
+    if (!list.length) return toast("Eklenecek bir şey kalmadı");
+    const c = { görev: 0, hedef: 0 };
+    for (const it of list) c[tpCreate(it)]++;
+    closeSheet(); save(); render();
+    toast(`${c.görev ? c.görev + " görev" : ""}${c.görev && c.hedef ? " ve " : ""}${c.hedef ? c.hedef + " hedef" : ""} eklendi ✍️`);
+  },
   ptab: (el) => { UI.planTab = el.dataset.v; render(); },
   "go-goals": () => { UI.tab = "tasks"; UI.planTab = "hedef"; closeSheet(); render(); scrollTo(0, 0); },
   "goal-new": () => { F = { gp: 0, title: "", type: "genel", stat: "zihin", outcome: "", deadline: addDaysK(dkey(), 90), weeklyMin: "180", days: [], tracks: "4", project: "", topics: "", features: "", parts: "", time: "" }; openSheet(goalWizard, true); },
@@ -3743,6 +3857,7 @@ const A = {
   quick: () => {
     openSheet(() => `<div class="row between"><h2>Hızlı ekle</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div><div class="quick mt">
       <button data-a="add-task"><b>Görev</b><span>Yeni alışkanlık ya da iş</span></button>
+      <button data-a="text-plan"><b>✍️ Metinden plan</b><span>Düz yaz, ben ayıklayayım</span></button>
       <button data-a="goal-new"><b>Hedef</b><span>Büyük hedefi parçalara böl</span></button>
       <button data-a="tx-new" data-v="gider"><b>Harcama</b><span>Cüzdana hızlı kayıt</span></button>
       <button data-a="focus-open"><b>Odak modu</b><span>15-60 dk derin çalışma</span></button>
@@ -3836,6 +3951,7 @@ document.addEventListener("click", (e) => {
 document.addEventListener("input", (e) => {
   const t = e.target;
   if (t.dataset.in) F[t.dataset.in] = t.value;
+  if (t.dataset.ti !== undefined && F.items) F.items[+t.dataset.ti].title = t.value;
   if (t.dataset.gm !== undefined && F.ms) { F.ms[+t.dataset.gm].title = t.value; F.msKey = "keep"; }
   if (t.dataset.gs && F.ms) {
     const [i, j, f] = t.dataset.gs.split(".");
@@ -3915,7 +4031,8 @@ $("#tabbar").innerHTML = [
   ["today", "home", "Bugün"], ["tasks", "cal", "Plan"], null, ["fit", "dumb", "Gelişim"], ["me", "user", "Ben"],
 ].map((t) => t ? `<button data-tab="${t[0]}">${icon(t[1], "currentColor", 3)}<span>${t[2]}</span></button>`
   : `<button class="plus" data-a="quick" aria-label="Hızlı ekle">${icon("plus", "currentColor", 3)}</button>`).join("");
-initCloud({ get: () => S, apply: applyRemote, onChange: () => { if (UI.tab === "me" && !sheetFn) render(); } });
+initCloud({ get: () => S, apply: applyRemote, onChange: () => { pullInbox(); if (UI.tab === "me" && !sheetFn) render(); } });
+setInterval(() => { if (!document.hidden) pullInbox(); }, 60000);
 if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
 render();
 if (S.fitness.active) openSheet(sessionView, true);
