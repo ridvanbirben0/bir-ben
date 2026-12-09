@@ -219,6 +219,7 @@ const titleOf = (l) => TITLES[Math.min(TITLES.length - 1, Math.floor((l - 1) / 5
 function scheduledOn(t, k) {
   if (t.deletedAt && t.deletedAt <= k) return false;
   if (S.skips?.[k]?.[t.id]) return false;
+  if (S.extras?.[k]?.[t.id]) return true;
   if (t.createdAt > k) return false;
   if (t.type === "daily") return true;
   if (t.type === "weekly") return (t.days || []).includes(wday(k));
@@ -884,7 +885,7 @@ function agendaFor(k) {
   const tasks = k === dkey() ? todaysTasks(k) : S.tasks.filter((t) => !t.deletedAt && scheduledOn(t, k));
   for (const t of tasks) {
     const done = comp[t.id] !== undefined;
-    items.push({ t: t.time || "99:99", html: k === dkey() ? questHtml(t, comp[t.id]) : `<div class="quest ${done ? "done" : ""}" ${done && k < dkey() ? `data-a="undo-task" data-id="${t.id}" data-k="${k}"` : ""}><div class="bar" style="background:${CATS[t.cat]?.color}"></div><div class="ic">${t.icon}</div><div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${done && k < dkey() ? `<span class="muted">dokun → geri al</span>` : ""}</div></div>${done ? `<div class="check">✓</div>` : ""}</div>` });
+    items.push({ t: t.time || "99:99", html: k === dkey() ? questHtml(t, comp[t.id]) : `<div class="quest ${done ? "done" : ""}" ${done && k < dkey() ? `data-a="undo-task" data-id="${t.id}" data-k="${k}"` : ""}><div class="bar" style="background:${CATS[t.cat]?.color}"></div><div class="ic">${t.icon}</div><div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${done && k < dkey() ? `<span class="muted">dokun → geri al</span>` : ""}</div></div>${done ? `<div class="check">✓</div>` : k >= dkey() ? `<button class="qmenu" data-a="task-menu" data-id="${t.id}" aria-label="Seçenekler">⋯</button>` : ""}</div>` });
   }
   if (isTrainingDay(k) && S.fitness.program) {
     const p = S.fitness.program, s = sessionOn(k);
@@ -914,7 +915,8 @@ function planWeek() {
   <div class="daystrip mt">${days.map((k) => `<button data-a="pday" data-k="${k}" class="${k === sel ? "on" : ""} ${k === today ? "today" : ""}"><span>${DAYS[wday(k)]}</span><b>${parseKey(k).getDate()}</b><em>${dots(k)}</em></button>`).join("")}</div>
   ${sel !== today ? `<button class="btn sm ghost mt" data-a="pday" data-k="${today}">Bugüne dön</button>` : ""}
   <div class="section-title"><h2>${sel === today ? "Bugün" : fmtDate(sel)}</h2></div>
-  ${agenda || `<div class="card empty">Bu gün için bir şey yok.</div>`}`;
+  ${agenda || `<div class="card empty">Bu gün için bir şey yok.</div>`}
+  ${sel >= today ? `<button class="btn ghost block mt" data-a="add-on-day" data-v="${sel}">＋ ${sel === today ? "Bugüne" : DAYS_LONG[wday(sel)] + " gününe"} görev ekle</button>` : ""}`;
 }
 function planSchool() {
   const sc = S.school, k = dkey();
@@ -1244,8 +1246,8 @@ function planTasks() {
       list.map((t) => `<div class="quest" data-a="edit-task" data-id="${t.id}">
         <div class="bar" style="background:${CATS[t.cat]?.color}"></div>
         <div class="ic">${t.icon}</div>
-        <div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span><span>${CATS[t.cat].label}</span><span>${schedText(t)}</span></div></div>
-        <span class="muted">›</span></div>`).join("");
+        <div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span><span>${CATS[t.cat].label}</span><span>${schedText(t)}</span>${t.due ? `<span>⏳ ${fmtShort(t.due)}</span>` : ""}</div></div>
+        <button class="qmenu" data-a="task-menu" data-id="${t.id}" aria-label="Seçenekler">⋯</button></div>`).join("");
   };
   const doneOnce = active.filter((t) => t.type === "once" && t.doneAt).length;
   return `${active.length ? group("daily", "Her gün") + group("weekly", "Belirli günler") + group("range", "Sınav hazırlığı") + group("once", "Tek seferlik") : `<div class="card empty mt"><div class="e">🗡️</div>Henüz görev yok.</div>`}
@@ -1268,7 +1270,7 @@ function taskForm() {
   <label class="f"><span>Önemli mi?</span>${seg("imp", [["", "Normal"], ["1", "⭐ Önemli"]], F.imp ? "1" : "")}</label>
   ${F.type === "range" ? `<div class="note mt">Sınav hazırlık görevi: ${fmtShort(F.from)} – ${fmtShort(F.to)} arası her gün. Tarihleri sınavdan değiştirebilirsin.</div>` : `<label class="f"><span>Tekrar</span>${seg("type", [["once", "Tek sefer"], ["daily", "Her gün"], ["weekly", "Belirli günler"]], F.type)}</label>`}
   ${F.type === "weekly" ? `<label class="f"><span>Günler</span>${daysSeg("days", F.days)}</label>` : ""}
-  ${F.type === "once" ? `<label class="f"><span>Tarih</span>${inp("date", "date")}</label>` : ""}
+  ${F.type === "once" ? `<div class="row"><label class="f grow"><span>Hangi gün yapacaksın?</span>${inp("date", "date")}</label><label class="f grow"><span>Son tarih (isteğe bağlı)</span>${inp("due", "date")}</label></div>` : ""}
   <label class="f"><span>Saat (isteğe bağlı)</span>${inp("time", "time")}</label>
   <button class="btn block mt2" data-a="save-task">${isEdit ? "Kaydet" : "Görevi ekle"}</button>
   ${isEdit ? `<button class="btn danger block mt" data-a="del-task">Görevi sil</button>` : ""}`;
@@ -2096,7 +2098,13 @@ let _plan = null;
 function todayPlan() {
   const k = dkey(), stamp = k + "|" + new Date().getHours() + "|" + JSON.stringify(S.completions[k] || {}) + S.tasks.length;
   if (_plan?.stamp === stamp) return _plan;
-  const sorted = planOrder(planItems(k), k);
+  let sorted = planOrder(planItems(k), k);
+  const mo = S.manualOrder?.[k];
+  if (mo?.length) {
+    const pos = (id) => { const i = mo.indexOf(id); return i < 0 ? 999 : i; };
+    sorted = [...sorted].sort((a, b) => pos(a.t.id) - pos(b.t.id));
+    sorted.forEach((x) => { if (mo.includes(x.t.id)) x.reasons.unshift({ ic: "✋", txt: "Sırayı sen belirledin" }); });
+  }
   const pk = PEAK_WINDOWS[S.me?.peak] || null;
   const day = buildDay(sorted, { busy: dayBusy(k), ...dayWindow(k), peak: pk ? [pk[0] * 60, pk[1] * 60] : null });
   _plan = { stamp, sorted, day };
@@ -2110,7 +2118,7 @@ function planSection() {
   const done = todaysTasks(k).filter((t) => comp[t.id] !== undefined);
   const over = plan.day.need > plan.day.avail && plan.sorted.length;
   const overdue = plan.sorted.filter((x) => x.overdue && x.kind === "once").length;
-  const head = `<div class="section-title planhead"><h2>Bugün</h2><div class="row" style="gap:6px"><div class="seg tabs mini">${[["sira", "Sıra"], ["saat", "Saat"]].map(([v, l]) => `<button data-a="plan-mode" data-v="${v}" class="${mode === v ? "on" : ""}">${l}</button>`).join("")}</div>${plan.sorted.length > 1 ? `<button class="btn sm ghost" data-a="plan-why" style="padding:6px 10px">Neden?</button>` : ""}</div></div>`;
+  const head = `<div class="section-title planhead"><h2>Bugün</h2><div class="row" style="gap:6px"><div class="seg tabs mini">${[["sira", "Sıra"], ["saat", "Saat"]].map(([v, l]) => `<button data-a="plan-mode" data-v="${v}" class="${mode === v ? "on" : ""}">${l}</button>`).join("")}</div>${plan.sorted.length > 1 ? `<button class="btn sm ghost" data-a="plan-reorder" style="padding:6px 10px" aria-label="Sırayı düzenle">↕️</button><button class="btn sm ghost" data-a="plan-why" style="padding:6px 10px">Neden?</button>` : ""}</div></div>`;
   const warn = (overdue && !S.repairSeen?.[k]) || over
     ? `<div class="card mt warnbox"><div class="row"><div class="grow"><b>${overdue ? `Önceki günlerden ${overdue} iş kaldı` : "Bugün sığmıyor"}</b><div class="tiny muted">${over ? `~${hmGoal(plan.day.need)} iş var, boş vaktin ~${hmGoal(plan.day.avail)}. ` : ""}Hangisi hangi güne kaysın, birlikte bakalım.</div></div><button class="btn sm" data-a="plan-repair">Planı düzenle</button></div></div>` : "";
   if (mode === "saat") {
@@ -2152,12 +2160,15 @@ function repairView() {
   const usedFor = (d) => (d === k ? 0 : S.tasks.filter((t) => !t.deletedAt && t.type === "once" && t.date === d && !t.doneAt).reduce((a, t) => a + estMin(t), 0));
   const capFor = (d) => (d === k ? Math.min(todayFree, cap) : cap);
   F.moves = repairProposal(movable, k, capFor, usedFor);
+  F.mvOver ||= {};
+  for (const mv of F.moves) if (F.mvOver[mv.x.t.id]) mv.to = F.mvOver[mv.x.t.id];
   const label = (d) => (d === k ? "Bugün" : d === addDaysK(k, 1) ? "Yarın" : fmtDate(d).split(" ").slice(0, 3).join(" "));
   return `<div class="row between"><h2>Planı düzenle</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
   <p class="small muted">Önerim aşağıda. Onaylamadan hiçbir şey değişmez. Sıra yine önem ve son tarihe göre; hiçbir iş son tarihinden sonraya atılmaz.</p>
   <label class="f"><span>Bir günde bu tür işlere ne kadar ayırabilirsin?</span>${seg("dayCap", [["60", "1 sa"], ["120", "2 sa"], ["180", "3 sa"], ["240", "4 sa"], ["360", "6 sa"]], String(cap))}</label>
   <div class="card mt"><ul class="list-plain">${F.moves.map((mv) => `<li class="row between small"><span><b>${esc(mv.x.t.title)}</b><br><span class="muted">${hmGoal(mv.x.min)}${mv.x.dl && mv.x.dl.label ? ` · ${esc(mv.x.dl.label)}` : ""}</span></span>
-    <span class="right"><b class="${mv.to === k ? "" : "cyan"}">${label(mv.to)}</b>${mv.tight ? `<br><span class="tiny" style="color:var(--warn)">son tarihine sıkışık</span>` : ""}</span></li>`).join("") || `<li class="muted small">Kaydırılacak tek seferlik iş yok.</li>`}</ul></div>
+    <span class="right"><select data-mv="${mv.x.t.id}" class="mvsel">${Array.from({ length: 10 }, (_, i) => addDaysK(k, i)).map((d) => `<option value="${d}" ${d === mv.to ? "selected" : ""}>${label(d)}${mv.x.dl?.date && mv.x.dl.date >= k && d > mv.x.dl.date ? " ⚠️" : ""}</option>`).join("")}</select>${mv.tight ? `<br><span class="tiny" style="color:var(--warn)">son tarihine sıkışık</span>` : ""}</span></li>`).join("") || `<li class="muted small">Kaydırılacak tek seferlik iş yok.</li>`}</ul></div>
+  <p class="tiny muted">Önerilen günü beğenmezsen yandaki listeden kendin seç.</p>
   <p class="tiny muted mt">Tekrar eden görevler (her gün / belirli günler) ve sınav hazırlıkları kaydırılmaz; bunlar kendi günlerinde kalır.</p>
   <button class="btn block mt2" data-a="repair-apply">Onayla</button>
   <button class="btn ghost block mt" data-a="repair-skip">Bugün böyle kalsın</button><div style="height:12px"></div>`;
@@ -2437,11 +2448,35 @@ function taskMenuView() {
   return `<div class="row between"><h2 style="font-size:18px">${esc(t.title)}</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
   <p class="small muted">${rep ? (t.type === "daily" ? "Her gün tekrar ediyor" : t.type === "weekly" ? "Belirli günlerde tekrar ediyor" : "Sınav hazırlığı") : "Tek seferlik"}</p>
   <div class="stack mt">
-    ${rep ? `<button class="btn opt ghost block" data-a="task-skip"><b>⏭ Bugünlük atla</b><span class="small muted">Sadece bugün listeden kalkar, kaçırılmış sayılmaz. Yarın yine gelir.</span></button>`
-      : `<button class="btn opt ghost block" data-a="task-later" data-v="1"><b>📅 Yarına ertele</b><span class="small muted">${t.due ? `Son tarihi ${fmtShort(t.due)} değişmez.` : "Yarının listesine geçer."}</span></button>`}
+    ${scheduledOn(t, dkey()) || (t.type === "once" && t.date < dkey() && !t.doneAt) ? "" : `<button class="btn opt ghost block" data-a="task-move" data-v="${dkey()}"><b>☀️ Bugüne ekle</b><span class="small muted">${rep ? "Tekrarı bozulmaz; bugün ekstra olarak da yaparsın." : "Bugünün listesine alınır."}</span></button>`}
+    <button class="btn opt ghost block" data-a="task-pickday"><b>🗓 Başka bir güne koy</b><span class="small muted">${rep ? "Seçtiğin güne ekstra olarak eklenir." : "Seçtiğin günün listesine taşınır."}</span></button>
+    ${scheduledOn(t, dkey()) && rep ? `<button class="btn opt ghost block" data-a="task-skip"><b>⏭ Bugünlük atla</b><span class="small muted">Sadece bugün listeden kalkar, kaçırılmış sayılmaz. Yarın yine gelir.</span></button>` : ""}
+    ${rep || !(t.date <= dkey()) ? "" : `<button class="btn opt ghost block" data-a="task-later" data-v="1"><b>📅 Yarına ertele</b><span class="small muted">${t.due ? `Son tarihi ${fmtShort(t.due)} değişmez.` : "Yarının listesine geçer."}</span></button>`}
     <button class="btn opt ghost block" data-a="edit-task" data-id="${t.id}"><b>✏️ Düzenle</b><span class="small muted">Adı, günleri, saati, süresi, önemi…</span></button>
     <button class="btn opt ghost block" data-a="task-del-quick" style="border-color:var(--warn)"><b>🗑 Sil</b><span class="small muted">${rep ? "Tamamen kaldır (bugünden itibaren ya da hiç eklenmemiş gibi)." : "Görevi sil."}</span></button>
   </div><div style="height:12px"></div>`;
+}
+
+function pickDayView() {
+  const t = S.tasks.find((x) => x.id === F.mid);
+  const days = Array.from({ length: 10 }, (_, i) => addDaysK(dkey(), i));
+  const lbl = (k) => (k === dkey() ? "Bugün" : k === addDaysK(dkey(), 1) ? "Yarın" : `${DAYS[wday(k)]} ${parseKey(k).getDate()}`);
+  return `<div class="row between"><h2>🗓 Hangi gün?</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted"><b>${esc(t.title)}</b>${t.due ? ` · son tarih ${fmtShort(t.due)}` : ""}</p>
+  <div class="seg grid4">${days.map((k) => `<button data-a="task-move" data-v="${k}" class="${(t.type === "once" && t.date === k) ? "on" : ""}">${lbl(k)}${t.due && k > t.due ? " ⚠️" : ""}</button>`).join("")}</div>
+  <label class="f mt"><span>Ya da tarih seç</span><input type="date" data-in="pick" value="${esc(F.pick || "")}" min="${dkey()}"></label>
+  <button class="btn block mt" data-a="task-move-pick">Bu güne koy</button>
+  ${t.due ? `<p class="tiny muted mt">⚠️ işaretli günler son tarihinden sonra.</p>` : ""}<div style="height:12px"></div>`;
+}
+function reorderView() {
+  const ids = F.order;
+  const byId = Object.fromEntries(todayPlan().sorted.map((x) => [x.t.id, x]));
+  return `<div class="row between"><h2>↕️ Kendi sıran</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Okları kullanarak sırala. Kaydedersen planlayıcı bugün senin sıranı kullanır, saat modu da buna göre yerleşir.</p>
+  ${ids.map((id, i) => { const x = byId[id]; if (!x) return ""; return `<div class="row reord"><b class="qnum" style="width:26px">${i + 1}</b><div class="grow"><b>${esc(x.t.title)}</b><div class="tiny muted">${hmGoal(x.min)}${x.reasons[0] ? " · " + x.reasons[0].ic + " " + esc(x.reasons[0].txt) : ""}</div></div>
+    <button class="icon-btn" data-a="ro-mv" data-i="${i}" data-v="-1" ${i === 0 ? "disabled style='opacity:.3'" : ""} aria-label="Yukarı">▲</button><button class="icon-btn" data-a="ro-mv" data-i="${i}" data-v="1" ${i === ids.length - 1 ? "disabled style='opacity:.3'" : ""} aria-label="Aşağı">▼</button></div>`; }).join("")}
+  <button class="btn block mt2" data-a="ro-save">Sıramı kaydet</button>
+  ${S.manualOrder?.[dkey()] ? `<button class="btn ghost block mt" data-a="ro-reset">Otomatik sıraya dön</button>` : ""}<div style="height:12px"></div>`;
 }
 function renderFit() {
   UI.fitTab ||= "spor";
@@ -2715,7 +2750,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.19</p>
+  <p class="tiny muted center mt2">Bir Ben · v2.20</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2834,12 +2869,13 @@ const A = {
   },
   /* görevler */
   toggle: (el) => toggleTask(el.dataset.id),
+  "add-on-day": (el) => { F = { title: "", icon: "🎯", cat: "kisisel", diff: "2", type: "once", days: [], date: el.dataset.v, time: "" }; openSheet(taskForm); },
   "add-task": (el) => { F = { title: "", icon: "🎯", cat: "kisisel", diff: "2", type: el?.dataset?.v === "repeat" ? "daily" : "once", days: [], date: dkey(), time: "" }; openSheet(taskForm); },
   "edit-task": (el) => { const t = S.tasks.find((x) => x.id === el.dataset.id); F = { ...t, diff: String(t.diff), days: [...(t.days || [])] }; openSheet(taskForm); },
   "save-task": () => {
     if (!String(F.title || "").trim()) return toast("Görev adı yaz");
     if (F.type === "weekly" && !F.days.length) return toast("En az bir gün seç");
-    const data = { title: cap(F.title), icon: F.icon, cat: F.cat, diff: +F.diff, type: F.type, days: F.type === "weekly" ? F.days : [], date: F.type === "once" ? F.date || dkey() : null, time: F.time || "", goal: F.goal || null, project: F.project || null, min: +F.min || 0, imp: F.imp === "1" || F.imp === true };
+    const data = { title: cap(F.title), icon: F.icon, cat: F.cat, diff: +F.diff, type: F.type, days: F.type === "weekly" ? F.days : [], date: F.type === "once" ? F.date || dkey() : null, due: F.type === "once" ? F.due || "" : "", time: F.time || "", goal: F.goal || null, project: F.project || null, min: +F.min || 0, imp: F.imp === "1" || F.imp === true };
     if (F.type === "range") { data.from = F.from; data.to = F.to; data.examId = F.examId; }
     if (F.id) Object.assign(S.tasks.find((x) => x.id === F.id), data);
     else S.tasks.push({ id: uid(), createdAt: dkey(), ...data });
@@ -2848,6 +2884,19 @@ const A = {
     if (back && projById(back)) { F = { pid: back }; openSheet(projView, true); }
   },
   "task-menu": (el) => { F = { mid: el.dataset.id }; openSheet(taskMenuView); },
+  "task-move": (el) => {
+    const t = S.tasks.find((x) => x.id === F.mid), k = el.dataset.v || F.pick;
+    if (!k) return toast("Bir gün seç");
+    if (t.type === "once") { t.date = k; } else { if (scheduledOn(t, k)) { closeSheet(); return toast("Bu görev o gün zaten var"); } S.extras ||= {}; (S.extras[k] ||= {})[t.id] = 1; if (S.skips?.[k]?.[t.id]) delete S.skips[k][t.id]; }
+    _plan = null; closeSheet(); save(); render();
+    toast(k === dkey() ? "Bugüne eklendi ☀️" : `${fmtDate(k).split(" ").slice(0, 2).join(" ")} gününe kondu 🗓`);
+  },
+  "task-pickday": () => { F = { mid: F.mid, pick: "" }; openSheet(pickDayView); },
+  "task-move-pick": () => A["task-move"]({ dataset: {} }),
+  "plan-reorder": () => { F = { order: todayPlan().sorted.filter((x) => x.kind !== "workout").map((x) => x.t.id) }; openSheet(reorderView, true); },
+  "ro-mv": (el) => { const i = +el.dataset.i, j = i + +el.dataset.v; if (j < 0 || j >= F.order.length) return; [F.order[i], F.order[j]] = [F.order[j], F.order[i]]; rerenderSheet(); },
+  "ro-save": () => { S.manualOrder ||= {}; S.manualOrder[dkey()] = [...F.order]; _plan = null; closeSheet(); save(); render(); toast("Bugün senin sıranla ✋"); },
+  "ro-reset": () => { delete S.manualOrder[dkey()]; _plan = null; closeSheet(); save(); render(); },
   "task-skip": () => { const k = dkey(); S.skips ||= {}; (S.skips[k] ||= {})[F.mid] = 1; _streak = null; closeSheet(); save(); render(); toast("Bugünlük atlandı ⏭"); },
   "task-later": () => { const t = S.tasks.find((x) => x.id === F.mid); t.date = addDaysK(dkey(), 1); closeSheet(); save(); render(); toast("Yarına ertelendi 📅"); },
   "task-del-quick": () => { F = { delKind: "task", id: F.mid }; openSheet(delChoiceView); },
@@ -3324,7 +3373,7 @@ const A = {
   "plan-repair": () => { F = { dayCap: String(S.prefs.dayCap || 180) }; openSheet(repairView, true); },
   "repair-apply": () => {
     const k = dkey(); let n = 0;
-    for (const mv of F.moves || []) { const t = S.tasks.find((x) => x.id === mv.x.t.id); if (t && t.date !== mv.to) { t.date = mv.to; n++; } }
+    for (const mv of F.moves || []) { const to = F.mvOver?.[mv.x.t.id] || mv.to; const t = S.tasks.find((x) => x.id === mv.x.t.id); if (t && t.date !== to) { t.date = to; n++; } }
     S.prefs.dayCap = +F.dayCap || 180; S.repairSeen ||= {}; S.repairSeen[k] = 1; _plan = null;
     closeSheet(); save(); render(); toast(n ? `${n} iş yeni günlerine taşındı` : "Plan aynı kaldı");
   },
@@ -3971,6 +4020,7 @@ document.addEventListener("click", (e) => {
 document.addEventListener("input", (e) => {
   const t = e.target;
   if (t.dataset.in) F[t.dataset.in] = t.value;
+  if (t.dataset.mv) { F.mvOver ||= {}; F.mvOver[t.dataset.mv] = t.value; }
   if (t.dataset.ti !== undefined && F.items) F.items[+t.dataset.ti].title = t.value;
   if (t.dataset.gm !== undefined && F.ms) { F.ms[+t.dataset.gm].title = t.value; F.msKey = "keep"; }
   if (t.dataset.gs && F.ms) {

@@ -449,3 +449,6 @@ textarea{width:100%;background:var(--field);color:var(--ink);border:2px solid va
 
 .quest .qmenu{flex:none;background:none;border:0;color:var(--muted);font-size:22px;font-weight:700;padding:4px 8px;margin-right:2px;line-height:1;cursor:pointer}
 .btn.opt span.small{display:block;margin-top:4px;font-weight:500}
+
+.reord{gap:8px;padding:10px 0;border-bottom:1px dashed var(--line)}
+.mvsel{background:var(--field);color:var(--ink);border:2px solid var(--line);padding:6px 4px;font:inherit;font-size:13.5px;border-radius:var(--r);max-width:150px}
