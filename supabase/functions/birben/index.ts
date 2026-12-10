@@ -196,6 +196,63 @@ function weekMessage(st: any, w: ReturnType<typeof weekSummary>) {
   }
 }
 
+
+/* ---------- namaz vakitleri (uygulamadaki js/prayer.js ile aynı hesap) ---------- */
+// deno-lint-ignore-file no-explicit-any
+const rad = (d: number) => (d * Math.PI) / 180, deg = (r: number) => (r * 180) / Math.PI;
+const fix = (a: number, b: number) => { a = a - b * Math.floor(a / b); return a < 0 ? a + b : a; };
+function sunPos(jd: number) {
+  const D = jd - 2451545.0;
+  const g = fix(357.529 + 0.98560028 * D, 360), q = fix(280.459 + 0.98564736 * D, 360);
+  const L = fix(q + 1.915 * Math.sin(rad(g)) + 0.02 * Math.sin(rad(2 * g)), 360);
+  const e = 23.439 - 0.00000036 * D;
+  const RA = deg(Math.atan2(Math.cos(rad(e)) * Math.sin(rad(L)), Math.cos(rad(L)))) / 15;
+  const eqt = q / 15 - fix(RA, 24);
+  const decl = deg(Math.asin(Math.sin(rad(e)) * Math.sin(rad(L))));
+  return { decl, eqt: eqt > 12 ? eqt - 24 : eqt < -12 ? eqt + 24 : eqt };
+}
+const julian = (y: number, m: number, d: number) => { if (m <= 2) { y -= 1; m += 12; } const A = Math.floor(y / 100), B = 2 - A + Math.floor(A / 4); return Math.floor(365.25 * (y + 4716)) + Math.floor(30.6001 * (m + 1)) + d + B - 1524.5; };
+
+const PRAYERS = [["imsak", "İmsak"], ["gunes", "Güneş"], ["ogle", "Öğle"], ["ikindi", "İkindi"], ["aksam", "Akşam"], ["yatsi", "Yatsı"]];
+const PRAYABLE = ["imsak", "ogle", "ikindi", "aksam", "yatsi"]; // imsak = sabah namazı vakti başlangıcı
+const PRAYER_NAME = { imsak: "Sabah", ogle: "Öğle", ikindi: "İkindi", aksam: "Akşam", yatsi: "Yatsı" };
+
+// k: "YYYY-MM-DD", lat/lon: derece. Dönen değerler yerel saatle "HH:MM" ve dakika
+function prayerTimes(k: string, lat: number, lon: number, tzOverride?: number): any {
+  const [y, m, d] = k.split("-").map(Number);
+  const tz = tzOverride ?? -new Date(y, m - 1, d, 12).getTimezoneOffset() / 60;
+  const jd = julian(y, m, d) - lon / (15 * 24);
+  const noonOf = (t: number) => { const s = sunPos(jd + t / 24); return fix(12 - s.eqt, 24); };
+  const angleTime = (angle: number, t: number, ccw: boolean) => {
+    const s = sunPos(jd + t / 24), n = noonOf(t);
+    const c = (-Math.sin(rad(angle)) - Math.sin(rad(s.decl)) * Math.sin(rad(lat))) / (Math.cos(rad(s.decl)) * Math.cos(rad(lat)));
+    if (c > 1 || c < -1) return NaN;
+    const T = deg(Math.acos(c)) / 15;
+    return n + (ccw ? -T : T);
+  };
+  const asrTime = (factor: number, t: number) => {
+    const s = sunPos(jd + t / 24);
+    const a = -deg(Math.atan(1 / (factor + Math.tan(rad(Math.abs(lat - s.decl))))));
+    return angleTime(a, t, false);
+  };
+  // iki geçişli yaklaşım (önce kaba saat, sonra o saatteki güneş konumu)
+  let t: any = { imsak: 5, gunes: 6, ogle: 12, ikindi: 13, aksam: 18, yatsi: 18 };
+  for (let i = 0; i < 2; i++) {
+    t = {
+      imsak: angleTime(18, t.imsak, true), gunes: angleTime(0.833, t.gunes, true), ogle: noonOf(t.ogle),
+      ikindi: asrTime(1, t.ikindi), aksam: angleTime(0.833, t.aksam, false), yatsi: angleTime(17, t.yatsi, false),
+    };
+  }
+  const adj: any = { imsak: 0, gunes: -7, ogle: 5, ikindi: 4, aksam: 7, yatsi: 0 };
+  const out: any = {};
+  for (const [key] of PRAYERS) {
+    const h = t[key] + tz - lon / 15 + adj[key] / 60;
+    const min = Math.round(fix(h, 24) * 60) % 1440;
+    out[key] = { min, hm: `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}` };
+  }
+  return out;
+}
+
 /* ---------- ilaçlar ---------- */
 // deno-lint-ignore no-explicit-any
 function medDoses(st: any, day: string) {
@@ -249,6 +306,17 @@ async function tick() {
         if (!tk.time || comp[tk.id] !== undefined) continue;
         if (inWin(tk.time) && await once(row.user_id, "task:" + tk.id, t.day)) {
           await sendTo(row.user_id, { title: `⏰ ${tk.title}`, body: "Şimdi zamanı. Küçük başla, devamı gelir.", tag: "task-" + tk.id }, "task");
+        }
+      }
+    }
+    // namaz vakitleri (kullanıcı açtıysa)
+    if (st.ibadet?.on && st.ibadet?.notify) {
+      const pt = prayerTimes(t.day, +(st.prefs?.lat ?? 38.419), +(st.prefs?.lon ?? 27.129), 3);
+      for (const key of PRAYABLE) {
+        const m = pt[key].min;
+        if (t.min >= m && t.min < m + 10 && await once(row.user_id, "namaz:" + key, t.day)) {
+          const name = PRAYER_NAME[key];
+          await sendTo(row.user_id, { title: `🕌 ${name} vakti`, body: key === "aksam" && /Ramazan/.test(new Intl.DateTimeFormat("tr-TR-u-ca-islamic-umalqura", { month: "long", timeZone: "Europe/Istanbul" }).format(new Date())) ? `İftar vakti. Hayırlı iftarlar.` : `${name} vakti girdi (${pt[key].hm}).`, tag: "namaz" }, "namaz");
         }
       }
     }

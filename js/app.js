@@ -17,6 +17,7 @@ import { GTYPES, DUR, templateFor, totalMin as gTotal, doneMin as gDone, progres
 import { estMin, order as planOrder, buildDay, repairProposal, toMin as toMinP, fmt as fmtP } from "./planner.js";
 import { COMB, STRATEGY, SITUATIONS, evidence } from "./barriers.js";
 import { parsePlan, SAMPLE as TP_SAMPLE } from "./nlp.js";
+import { prayerTimes, nextPrayer, currentPrayer, hijri, PRAYERS, PRAYABLE, PRAYER_NAME } from "./prayer.js";
 import { sb, cloud, initCloud, schedulePush, pull, push as cloudPush, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -134,6 +135,7 @@ const fresh = () => ({
   reviews: {},
   goals: null,
   barriers: null,
+  ibadet: null,
   xpDay: {},
   roomHide: [],
   me: null, meDraft: null, statXp: null, shields: 1, shieldDays: {}, penaltyDays: {}, chores: [],
@@ -577,9 +579,9 @@ function render() {
   const tb = $("#tabbar");
   if (!S.onboarded) { tb.classList.add("hidden"); app.innerHTML = renderOnboarding(); return; }
   tb.classList.remove("hidden");
-  const tabOf = ["rewards", "wallet", "garage", "report"].includes(UI.tab) ? "me" : UI.tab;
+  const tabOf = ["rewards", "wallet", "garage", "report", "ibadet"].includes(UI.tab) ? "me" : UI.tab;
   tb.querySelectorAll("button[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabOf));
-  const map = { today: renderToday, tasks: renderTasks, fit: renderFit, rewards: renderRewards, wallet: renderWallet, garage: renderGarage, report: renderReport, me: renderMe };
+  const map = { today: renderToday, tasks: renderTasks, fit: renderFit, rewards: renderRewards, wallet: renderWallet, garage: renderGarage, report: renderReport, ibadet: renderIbadet, me: renderMe };
   app.innerHTML = map[UI.tab]();
   if (UI.tour != null) drawTour();
 }
@@ -1199,6 +1201,7 @@ function renderToday() {
     <button class="btn sm" data-a="persona-open">${S.meDraft ? "Devam et" : "Teste başla"}</button></div>` : ""}
   ${nudge}
   ${sleepCard()}
+  ${ibadetCard()}
   ${focusCard}
   ${goalSuggestCard()}
   ${barNudgeCard()}
@@ -2478,6 +2481,79 @@ function reorderView() {
   <button class="btn block mt2" data-a="ro-save">Sıramı kaydet</button>
   ${S.manualOrder?.[dkey()] ? `<button class="btn ghost block mt" data-a="ro-reset">Otomatik sıraya dön</button>` : ""}<div style="height:12px"></div>`;
 }
+/* ---------- İbadet (isteğe bağlı) ---------- */
+const CITIES = { İzmir: [38.419, 27.129], İstanbul: [41.008, 28.978], Ankara: [39.933, 32.86], Bursa: [40.183, 29.067], Antalya: [36.897, 30.713], Konya: [37.872, 32.485], Adana: [37.0, 35.321], Manisa: [38.614, 27.429], Aydın: [37.845, 27.84], Denizli: [37.776, 29.087], Eskişehir: [39.777, 30.52], Kayseri: [38.721, 35.487], Samsun: [41.287, 36.33], Trabzon: [41.003, 39.717], Gaziantep: [37.066, 37.383], Diyarbakır: [37.914, 40.23], Erzurum: [39.904, 41.268], Balıkesir: [39.648, 27.882] };
+function ibEnsure() { if (!S.ibadet) S.ibadet = { on: false, notify: false, track: false, log: {} }; return S.ibadet; }
+const ibTimes = (k = dkey()) => prayerTimes(k, +S.prefs.lat || 38.419, +S.prefs.lon || 27.129);
+const nowMinute = () => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); };
+const leftTxt = (m) => (m >= 60 ? `${Math.floor(m / 60)} sa ${m % 60} dk` : `${m} dk`);
+function ibadetCard() {
+  if (!S.ibadet?.on) return "";
+  const k = dkey(), t = ibTimes(k), now = nowMinute(), nx = nextPrayer(t, now), cur = currentPrayer(t, now);
+  const hj = hijri();
+  const ramazan = hj?.month === 9;
+  const iftar = ramazan && now < t.aksam.min ? `İftara ${leftTxt(t.aksam.min - now)}` : ramazan && now >= t.aksam.min ? `Sahura (imsak) ${leftTxt(t.imsak.min + 1440 - now)}` : "";
+  const log = S.ibadet.log[k] || {};
+  return `<div class="card mt ibcard" data-a="go-ibadet">
+    <div class="row between"><div><div class="label">🕌 ${esc(S.prefs.place || "İzmir")}${hj ? ` · ${esc(hj.text)}` : ""}</div>
+      <b class="px-font" style="font-size:17px">${iftar || `${nx.label} ${fmtP(nx.min)}`}</b><div class="tiny muted">${iftar ? `${nx.label} ${fmtP(nx.min)}` : `${leftTxt(nx.left)} kaldı`}</div></div>
+      <span class="muted px-font">›</span></div>
+    <div class="ibrow mt">${PRAYERS.map(([key, label]) => `<div class="${key === cur ? "on" : ""}"><span>${label}</span><b>${t[key].hm}</b>${S.ibadet.track && PRAYABLE.includes(key) && t[key].min <= now ? `<button data-a="ib-mark" data-v="${key}" class="${log[key] ? "done" : ""}" aria-label="${PRAYER_NAME[key]} kıldım">${log[key] ? "✓" : "○"}</button>` : ""}</div>`).join("")}</div>
+  </div>`;
+}
+function renderIbadet() {
+  const ib = ibEnsure(), k = dkey();
+  const days = Array.from({ length: 7 }, (_, i) => addDaysK(k, i));
+  const hj = hijri();
+  let week = 0, plan = 0;
+  if (ib.track) for (let i = 0; i < 7; i++) { const d = addDaysK(k, -i); const t = ibTimes(d); for (const p of PRAYABLE) { if (d === k && t[p].min > nowMinute()) continue; plan++; if (ib.log[d]?.[p]) week++; } }
+  return `${backBar("İbadet")}
+  <div class="card"><div class="row between"><div class="grow"><b>🕌 Namaz vakitleri</b><div class="small muted">Bugün ekranında sıradaki vakit ve geri sayım</div></div>${togBtn("ib-on", ib.on)}</div></div>
+  ${ib.on ? `
+  <div class="card mt"><div class="row between"><div><div class="label">Konum</div><b>${esc(S.prefs.place || "İzmir")}</b> <span class="tiny muted">${(+S.prefs.lat).toFixed(2)}, ${(+S.prefs.lon).toFixed(2)}</span></div><button class="btn sm ghost" data-a="geo">📍 Konumumu bul</button></div>
+    <details class="mt"><summary class="small muted" style="font-weight:700">Ya da şehir seç</summary><div class="seg grid4 mt">${Object.keys(CITIES).map((c) => `<button data-a="ib-city" data-v="${c}" class="${S.prefs.place === c ? "on" : ""}">${c}</button>`).join("")}</div></details>
+    <p class="tiny muted" style="margin:8px 0 0">Vakitler Diyanet yöntemiyle telefonda hesaplanır (internet gerekmez); resmi takvimle en fazla ±1 dk fark olabilir.${hj ? ` · Hicri: ${esc(hj.text)}` : ""}</p></div>
+  <div class="section-title"><h2>Bu hafta</h2></div>
+  <div class="card ibtable"><div class="ibt-row head"><span></span>${PRAYERS.map(([, l]) => `<span>${l}</span>`).join("")}</div>
+    ${days.map((d) => { const t = ibTimes(d); return `<div class="ibt-row ${d === k ? "today" : ""}"><span>${d === k ? "Bugün" : DAYS[wday(d)] + " " + parseKey(d).getDate()}</span>${PRAYERS.map(([key]) => `<span>${t[key].hm}</span>`).join("")}</div>`; }).join("")}</div>
+  <div class="section-title"><h2>Seçenekler</h2></div>
+  <div class="card stack">
+    <div class="row between"><div class="grow"><b>🔔 Vakit bildirimi</b><div class="tiny muted">Her vakit girdiğinde kısa bir bildirim (bildirimler açıksa)</div></div>${togBtn("ib-notify", ib.notify)}</div>
+    <div class="row between"><div class="grow"><b>✓ Kıldıklarımı işaretle</b><div class="tiny muted">Sadece senin için bir kayıt; XP ya da ceza yok</div></div>${togBtn("ib-track", ib.track)}</div>
+    ${ib.track && plan ? `<div class="small">Son 7 gün: <b>${week}/${plan}</b> vakit</div>` : ""}
+  </div>` : `<p class="small muted mt">Açarsan bulunduğun konuma göre namaz vakitlerini gösteririm. Kapalıyken uygulamada hiçbir yerde görünmez.</p>`}
+  <div style="height:12px"></div>`;
+}
+const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
+
+/* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
+const APP_VERSION = "2.21";
+const CHANGELOG = [
+  { v: "2.21", t: "İbadet ve Yenilikler", items: ["🕌 İsteğe bağlı <b>İbadet</b>: konumuna göre namaz vakitleri, sıradaki vakte geri sayım, Ramazan'da iftar/sahur sayacı (Ben → İbadet'ten aç)", "✨ Bu ekran: her güncellemede yenilikler bir kez gösterilir; Ben → Yenilikler'den tekrar bakabilirsin"] },
+  { v: "2.20", t: "Kontrol sende", items: ["Her görevde ⋯ → <b>Bugüne ekle</b> / <b>Başka bir güne koy</b>", "Bugün'de ↕️ ile <b>kendi sıran</b>", "Plan düzenlemede her işin gününü sen seçebilirsin", "Görev formunda \"hangi gün\" ve \"son tarih\" ayrı"] },
+  { v: "2.18", t: "Bugün ekranı", items: ["⋯ menüsü: bugünlük atla, yarına ertele, düzenle, sil", "＋ Bugüne ekle ve ✍️ Yazarak ekle butonları"] },
+  { v: "2.17", t: "Metinden plan", items: ["✍️ Düz yazıyla yaz, tarih/saat/süre/tekrar/önemi ben ayıklayayım", "Instagram süresi Kestirmeden otomatik hesaplanır"] },
+  { v: "2.16", t: "Silme seçenekleri", items: ["Görev ve hedefleri \"hiç eklenmemiş gibi\" silebilirsin; seri ve rapor yeniden hesaplanır"] },
+  { v: "2.14", t: "Engel analizi", items: ["İsteyip yapamadıkların için sebebini verilerle karşılaştır, eğer–o zaman planı kur"] },
+  { v: "2.13", t: "Günlük planlayıcı", items: ["Görevler önem, son tarih ve süreye göre sıralanır; Saat modunda derslerin arasına yerleşir"] },
+  { v: "2.12", t: "Hedefler", items: ["Hedefleri sorularla parçalara böl; uygulama her gün sıradaki adımı önerir"] },
+];
+const verNum = (v) => v.split(".").map(Number).reduce((a, x, i) => a + x * Math.pow(1000, 2 - i), 0);
+function whatsNewView() {
+  const seen = F.seen ? verNum(F.seen) : 0;
+  const list = F.all ? CHANGELOG : CHANGELOG.filter((c) => verNum(c.v) > seen).slice(0, F.seen ? 6 : 1);
+  return `<div class="center"><div style="font-size:38px">✨</div><h2 style="margin:6px 0 2px">${F.all ? "Yenilikler" : "Bir Ben güncellendi"}</h2><div class="tiny muted">Sürüm ${APP_VERSION}</div></div>
+  ${list.map((c) => `<div class="card mt"><div class="row between"><b class="px-font">${c.t}</b><span class="tiny muted">v${c.v}</span></div><ul class="list-plain small" style="margin-top:8px">${c.items.map((i) => `<li style="margin-top:6px">• ${i}</li>`).join("")}</ul></div>`).join("")}
+  <button class="btn block mt2" data-a="wn-ok">Tamam</button><div style="height:12px"></div>`;
+}
+function maybeWhatsNew() {
+  if (!S.onboarded || UI.tour != null || sheetFn) return;
+  if (!S.prefs.seenVersion) { S.prefs.seenVersion = "2.20"; }
+  if (verNum(S.prefs.seenVersion) >= verNum(APP_VERSION)) return;
+  F = { seen: S.prefs.seenVersion };
+  openSheet(whatsNewView);
+}
+
 function renderFit() {
   UI.fitTab ||= "spor";
   const tabs = [["spor", "Spor"], ["uyku", "Uyku"], ["ilac", "İlaç"], ["ozgurluk", "Özgürlük"]];
@@ -2722,6 +2798,8 @@ function renderMe() {
   <button class="card row mt" data-a="go-garage" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">🏍️</span><div class="grow"><b class="px-font" style="font-size:16px">Garaj</b><div class="tiny muted">${S.garage?.vehicles.length ? (alerts(S.garage, dkey()).length ? `${alerts(S.garage, dkey()).length} hatırlatma var` : `${esc(S.garage.vehicles[0].name)} · ${fmtKm(S.garage.vehicles[0].km)}`) : "Motor bakımı, sigorta, muayene"}</div></div><span class="muted px-font">›</span></button>
   <button class="card row mt" data-a="room-open" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">🏠</span><div class="grow"><b class="px-font" style="font-size:16px">Odam</b><div class="tiny muted">${unlockedItems(S, levelInfo(S.xp).level).length}/${ITEMS.length} eşya${S.pet ? " · " + esc(S.pet.name) : ""}</div></div><span class="muted px-font">›</span></button>
   <button class="card row mt" data-a="go-report" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">📊</span><div class="grow"><b class="px-font" style="font-size:16px">Haftalık rapor</b><div class="tiny muted">Görev, uyku, spor, ders, para · haftalık değerlendirme</div></div><span class="muted px-font">›</span></button>
+  <button class="card row mt" data-a="go-ibadet" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">🕌</span><div class="grow"><b class="px-font" style="font-size:16px">İbadet</b><div class="tiny muted">${S.ibadet?.on ? (() => { const t = ibTimes(), nx = nextPrayer(t, nowMinute()); return `${nx.label} ${fmtP(nx.min)} · ${leftTxt(nx.left)} kaldı`; })() : "Namaz vakitleri · kapalı"}</div></div><span class="muted px-font">›</span></button>
+  <button class="card row mt" data-a="whats-new" style="width:100%;text-align:left;color:var(--ink)"><span style="font-size:22px;width:28px;text-align:center">✨</span><div class="grow"><b class="px-font" style="font-size:16px">Yenilikler</b><div class="tiny muted">Son güncellemelerde neler eklendi · v${APP_VERSION}</div></div><span class="muted px-font">›</span></button>
   <div class="section-title"><h2>Statlar</h2></div>
   <div class="card">${Object.entries(STATS).map(([k, st2]) => { const L = statLevel(S.statXp[k]); return `<div class="row" style="padding:5px 0"><span class="px-font" style="width:64px;font-size:13px">${st2.label}</span><span class="px-font" style="width:34px;font-size:13px;color:${st2.color}">${L.level}</span><div class="grow"><div class="xpblocks thin">${Array.from({ length: 10 }, (_, i) => `<i style="${i < Math.round(L.pct / 10) ? "background:" + st2.color : ""}"></i>`).join("")}</div></div></div>`; }).join("")}
     <p class="tiny muted" style="margin:8px 0 0">${Object.values(STATS).map((x) => `${x.label}: ${x.desc}`).join(" · ")}</p></div>
@@ -2750,7 +2828,7 @@ function renderMe() {
     <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
     <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
   </div>
-  <p class="tiny muted center mt2">Bir Ben · v2.20</p>
+  <p class="tiny muted center mt2">Bir Ben · v${APP_VERSION}</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
 }
 function cloudCard() {
@@ -2861,6 +2939,7 @@ const A = {
       { id: uid(), title: "Kendime bir hediye", icon: "🛍️", mode: "level", level: 10, repeat: false, claims: [] },
     ];
     S.onboarded = true;
+    S.prefs.seenVersion = APP_VERSION;
     F = {};
     save();
     render();
@@ -3197,7 +3276,9 @@ const A = {
     if (!navigator.geolocation) return toast("Konum desteklenmiyor");
     el.disabled = true;
     navigator.geolocation.getCurrentPosition((p) => {
-      S.prefs.lat = +p.coords.latitude.toFixed(3); S.prefs.lon = +p.coords.longitude.toFixed(3); S.prefs.place = "Konumun";
+      S.prefs.lat = +p.coords.latitude.toFixed(3); S.prefs.lon = +p.coords.longitude.toFixed(3);
+      const near = Object.entries(CITIES).map(([n, c]) => [n, Math.hypot(c[0] - S.prefs.lat, c[1] - S.prefs.lon)]).sort((a, b) => a[1] - b[1])[0];
+      S.prefs.place = near && near[1] < 0.6 ? near[0] : "Konumun";
       save(); applyTheme(S.prefs); rerenderSheet(); render(); toast("Konum kaydedildi");
     }, () => { el.disabled = false; toast("Konum alınamadı, İzmir kullanılıyor"); }, { timeout: 10000, maximumAge: 864e5 });
   },
@@ -3915,6 +3996,14 @@ const A = {
     render();
   },
   "go-rewards": () => { UI.tab = "rewards"; render(); scrollTo(0, 0); },
+  "go-ibadet": () => { ibEnsure(); UI.tab = "ibadet"; render(); scrollTo(0, 0); },
+  "ib-on": () => { const ib = ibEnsure(); ib.on = !ib.on; save(); render(); if (ib.on) toast("🕌 Namaz vakitleri Bugün ekranında"); },
+  "ib-notify": () => { const ib = ibEnsure(); ib.notify = !ib.notify; save(); render(); if (ib.notify && !S.notify?.enabled) toast("Bildirim için Ben → Bildirimler'i de aç"); },
+  "ib-track": () => { const ib = ibEnsure(); ib.track = !ib.track; save(); render(); },
+  "ib-city": (el) => { const c = CITIES[el.dataset.v]; S.prefs.lat = c[0]; S.prefs.lon = c[1]; S.prefs.place = el.dataset.v; save(); applyTheme(S.prefs); render(); toast(`📍 ${el.dataset.v}`); },
+  "ib-mark": (el) => { const k = dkey(), ib = S.ibadet; ib.log[k] ||= {}; const p = el.dataset.v; if (ib.log[k][p]) delete ib.log[k][p]; else ib.log[k][p] = Date.now(); save(); render(); },
+  "whats-new": () => { F = { all: true }; openSheet(whatsNewView, true); },
+  "wn-ok": () => { S.prefs.seenVersion = APP_VERSION; save(); closeSheet(); },
   "tour-start": () => tourStart(0),
   "tour-next": () => { UI.tour++; tourGo(); },
   "tour-prev": () => { UI.tour = Math.max(0, UI.tour - 1); tourGo(); },
@@ -4111,3 +4200,4 @@ setInterval(() => { if (!document.hidden) pullInbox(); }, 60000);
 if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
 render();
 if (S.fitness.active) openSheet(sessionView, true);
+else setTimeout(maybeWhatsNew, 1200);
