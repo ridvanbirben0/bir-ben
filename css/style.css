@@ -474,3 +474,6 @@ textarea{width:100%;background:var(--field);color:var(--ink);border:2px solid va
 .fold>summary{list-style:none;cursor:pointer}
 .fold>summary::-webkit-details-marker{display:none}
 .fold[open]>summary{margin-bottom:8px}
+#undo-bar.tall{flex-direction:column;align-items:stretch}
+.durask{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
+#undo-bar .durask button{color:var(--ink);border-color:var(--line2);padding:6px 10px;font-size:13px}

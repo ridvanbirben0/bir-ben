@@ -402,9 +402,37 @@ function showUndo(t, k) {
   hideUndo();
   const el = document.createElement("div");
   el.id = "undo-bar";
-  el.innerHTML = `<span class="grow">✓ ${esc(t.title)}</span><button data-a="undo-task" data-id="${t.id}" data-k="${k}" data-quick="1">Geri al</button>`;
+  const ask = S.prefs.askDur !== false && t.cat !== "spor";
+  const est = durEst(t).min;
+  el.innerHTML = `<div class="row" style="gap:10px;width:100%"><span class="grow">✓ ${esc(t.title)}</span><button data-a="undo-task" data-id="${t.id}" data-k="${k}" data-quick="1">Geri al</button></div>
+    ${ask ? `<div class="durask"><span class="tiny muted">Ne kadar sürdü?</span>${durChoices(est).map((m) => `<button data-a="dur-log" data-id="${t.id}" data-v="${m}" data-e="${est}">${m === est ? "≈" : ""}${durTxt(m)}</button>`).join("")}</div>` : ""}`;
+  if (ask) el.classList.add("tall");
   document.body.appendChild(el);
-  undoTimer = setTimeout(hideUndo, 5000);
+  undoTimer = setTimeout(hideUndo, ask ? 9000 : 5000);
+}
+/* ----- Gerçek süre öğrenme ----- */
+const rnd = (m) => (m > 60 ? Math.round(m / 15) * 15 : Math.max(5, Math.round(m / 5) * 5));
+const durChoices = (est) => [...new Set([rnd(est / 2), est, rnd(est * 1.5), rnd(est * 2)])];
+function durRatio(cat) {
+  const L = (S.durLog || []).filter((x) => !cat || x.cat === cat).slice(-20);
+  if (L.length < 3) return null;
+  const r = L.map((x) => x.act / x.est).sort((a, b) => a - b);
+  return { ratio: Math.min(2.5, Math.max(0.5, r[Math.floor(r.length / 2)])), n: L.length };
+}
+function durEst(t) {
+  const base = estMin(t);
+  if (t.min) return { min: base, base, ratio: null };
+  const r = durRatio(t.cat) || ((S.durLog || []).length >= 10 && new Set(S.durLog.map((x) => x.cat)).size >= 2 ? durRatio(null) : null);
+  if (!r || Math.abs(r.ratio - 1) < 0.1) return { min: base, base, ratio: null };
+  return { min: Math.max(5, Math.round((base * r.ratio) / 5) * 5), base, ratio: r.ratio };
+}
+function durInsight() {
+  const all = durRatio(null); if (!all) return "";
+  const byCat = Object.keys(CATS).map((c) => [c, durRatio(c)]).filter(([, r]) => r && Math.abs(r.ratio - 1) >= 0.15);
+  const pct = (r) => `%${Math.round(Math.abs(r - 1) * 100)} ${r > 1 ? "daha uzun" : "daha kısa"}`;
+  return `<div class="section-title"><h2>Süre tahminlerin</h2><span class="tiny muted">${(S.durLog || []).length} kayıt</span></div>
+  <div class="card small">${Math.abs(all.ratio - 1) < 0.1 ? "İşlerin genelde tahmin ettiğin kadar sürüyor. 👌" : `İşlerin genelde tahmininden <b>${pct(all.ratio)}</b> sürüyor. Planlayıcı bunu hesaba katıyor.`}
+  ${byCat.length ? `<ul class="list-plain" style="margin-top:8px">${byCat.map(([c, r]) => `<li>${CATS[c].icon} ${CATS[c].label || c}: ${pct(r.ratio)}</li>`).join("")}</ul>` : ""}</div>`;
 }
 function hideUndo() { clearTimeout(undoTimer); document.getElementById("undo-bar")?.remove(); }
 
@@ -1322,6 +1350,7 @@ function layoutView() {
   const L = layoutOf(), meta = Object.fromEntries(TODAY_BLOCKS.map((b) => [b[0], b]));
   return `<div class="row between"><h2>Bugün düzeni</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
   <p class="small muted">Kartları sırala. <b>Göster</b>: her zaman yerinde. <b>Katla</b>: en alttaki "Diğer kartlar" kutusuna girer. <b>Gizle</b>: hiç görünme. Çoğu kart zaten sadece gerektiğinde çıkar.</p>
+  <div class="card row between"><div><b>Görev bitince süre sor</b><div class="tiny muted">Planlayıcı tahminlerini gerçek sürelere göre düzeltir</div></div>${togBtn("dur-ask", S.prefs.askDur !== false)}</div>
   <div class="card row between"><div><b>Küçük karakter kartı</b><div class="tiny muted">Odayı gizler, sadece level ve XP çubuğu kalır</div></div>${togBtn("layout-mini", L.mini)}</div>
   ${L.order.map((id, i) => { const b = meta[id], m = id === "plan" ? "show" : L.mode[id] || "show"; return `<div class="card" style="padding:12px"><div class="row" style="gap:8px"><div class="grow"><b>${b[1]}</b><div class="tiny muted">${b[2]}</div></div>
     <button class="icon-btn" data-a="layout-mv" data-id="${id}" data-v="-1" ${i ? "" : "disabled"} aria-label="Yukarı">↑</button><button class="icon-btn" data-a="layout-mv" data-id="${id}" data-v="1" ${i < L.order.length - 1 ? "" : "disabled"} aria-label="Aşağı">↓</button></div>
@@ -2073,6 +2102,7 @@ function renderReport() {
     ${r.spent ? row("💸", "Harcama", money(r.spent.total), delta(Math.round(r.spent.total), prev.spent ? Math.round(prev.spent.total) : null, (x) => money(x), -1)) : ""}
   </ul>
   ${r.spent?.top ? `<p class="tiny muted" style="margin:8px 0 0">En çok: ${EXP_CATS[r.spent.top[0]] || r.spent.top[0]} · ${money(r.spent.top[1])}</p>` : ""}</div>
+  ${thisWeek ? durInsight() : ""}
   ${r.proj.length ? `<div class="section-title"><h2>Projeler</h2></div><div class="card"><ul class="list-plain">${r.proj.map((p) => row(p.icon, esc(p.name), hText(p.min))).join("")}</ul></div>` : ""}
   <div class="section-title"><h2>Haftanı değerlendir</h2>${rv.done ? `<span class="pill green">+20 XP alındı</span>` : `<span class="xp-tag">+20 XP</span>`}</div>
   <div class="card stack">
@@ -2255,8 +2285,11 @@ function planItems(k = dkey()) {
     if (t.type === "range") dl = { date: addDaysK(t.to, 1), label: t.examId ? "Sınav" : "Bitiş" };
     if (t.goalStep) { const f = findStep(t.goalStep); const d = [f?.m.due, f?.g.deadline].filter(Boolean).sort()[0]; if (d) dl = { date: d, label: f.g.title }; }
     if (kind === "recurring") dl = { date: k, label: "" };
-    const it = { t, kind, dl, goalTitle: g ? g.title : "" };
+    const de = durEst(t);
+    const it = { t: de.ratio ? { ...t, min: de.min } : t, kind, dl, goalTitle: g ? g.title : "" };
+    if (de.ratio) it.boostWhy = { ic: "⏱", txt: `Süre ${durTxt(de.base)} yerine ${durTxt(de.min)} sayıldı (geçmiş kayıtlarına göre)` };
     if (t.examId) { const e = S.school.exams.find((x) => x.id === t.examId); const td = e?.topics?.length ? studyToday(e, k) : null; if (td) { const m = dayMinutes(td); if (!m) continue; it.t = { ...t, min: m }; } }
+    if (it.boostWhy) it.note = it.boostWhy;
     if (fm) {
       if (t.examId || t.cat === "ders") it.boost = { v: 2, ic: "🎓", txt: "Final modu: ders öne alındı" };
       else if ((t.cat === "proje" || t.cat === "takim") && !t.imp && kind !== "once") it.mult = { v: 0.6, ic: "🎓", txt: "Final modu: ertelenebilir iş, geriye alındı" };
@@ -2714,8 +2747,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.24";
+const APP_VERSION = "2.25";
 const CHANGELOG = [
+  { v: "2.25", t: "Gerçek süreler", items: ["⏱ Görevi bitirince <b>ne kadar sürdü?</b> diye sorar (tek dokunuş)", "Planlayıcı tahminlerini senin gerçek sürelerine göre düzeltir; Neden? ekranında görürsün", "Haftalık raporda tahmin isabetin", "İstemezsen: Bugün ekranını düzenle → Görev bitince süre sor"] },
   { v: "2.24", t: "Daha güvenli veriler", items: ["☁️ İki cihazda aynı anda değişiklik yaparsan artık biri diğerini silmez, birleştirilir", "🗂 Her hafta otomatik <b>bulut yedeği</b>; son 8 haftaya geri dönebilirsin (Ben → Veriler)", "Veri boyutu ve hata günlüğü (bir sorun olursa kopyalayıp gönder)"] },
   { v: "2.23", t: "Bugün düzeni", items: ["⚙︎ Bugün ekranının en altında <b>Bugün ekranını düzenle</b>: kartları sırala, göster / katla / gizle", "Katlanan kartlar en alttaki \"Diğer kartlar\" kutusunda durur", "İstersen odayı gizleyip küçük karakter kartı kullan"] },
   { v: "2.22", t: "Final modu", items: ["🎓 Sınava <b>konu listesi</b> ekle: konular hazırlık günlerine dağıtılır, tekrarlar 1, 3 ve 7 gün sonraya kurulur, son gün genel tekrar", "Hazırlık görevi o günün konularını ve süresini gösterir; tikleyince konular çalışıldı sayılır", "Final haftasında ders işleri öne, proje/takım işleri geriye alınır (Plan → Okul → Final modu)", "🧮 <b>Finalden kaç almalıyım?</b> hesabı (sınava dokun)", "📊 <b>AGNO</b> hesaplayıcı (Plan → Okul)"] },
@@ -3952,6 +3986,12 @@ const A = {
       closeSheet(); render(); toast("↩︎ Yedeğe dönüldü");
     } catch (e) { toast(e.message); }
   },
+  "dur-log": (el) => {
+    const t = S.tasks.find((x) => x.id === el.dataset.id);
+    S.durLog ||= []; S.durLog.push({ k: dkey(), cat: t?.cat || "diger", est: +el.dataset.e, act: +el.dataset.v });
+    S.durLog = S.durLog.slice(-200); _plan = null; save(); hideUndo(); toast("⏱ Kaydedildi, tahminler buna göre düzelecek");
+  },
+  "dur-ask": () => { S.prefs.askDur = S.prefs.askDur === false; save(); rerenderSheet(); render(); },
   "layout-open": () => openSheet(layoutView, true),
   "layout-mini": () => { const L = layoutOf(); L.mini = !L.mini; save(); rerenderSheet(); render(); },
   "layout-mode": (el) => { const L = layoutOf(); L.mode[el.dataset.id] = el.dataset.v; save(); rerenderSheet(); render(); },
