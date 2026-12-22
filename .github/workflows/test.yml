@@ -1,0 +1,23 @@
+name: Testler
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Birim testleri
+        run: node tests/unit.mjs
+      - name: Derleme kontrolü
+        run: npx -y esbuild js/app.js --bundle --format=esm --outfile=/tmp/app.js --log-level=error
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Playwright kur
+        run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: Uçtan uca testler
+        run: bash tests/run-e2e.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: ekran-goruntuleri, path: /tmp/birben-shots }

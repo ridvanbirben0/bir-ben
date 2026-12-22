@@ -19,7 +19,7 @@ import { COMB, STRATEGY, SITUATIONS, evidence } from "./barriers.js";
 import { parsePlan, SAMPLE as TP_SAMPLE } from "./nlp.js";
 import { studyPlan, pace as exPace, needed as gradeNeed, gpa as calcGpa, LETTERS, dayMinutes, LEARN_MIN, REVIEW_MIN } from "./exam.js";
 import { prayerTimes, nextPrayer, currentPrayer, hijri, PRAYERS, PRAYABLE, PRAYER_NAME } from "./prayer.js";
-import { sb, cloud, initCloud, schedulePush, pull, push as cloudPush, signIn, signUp, signOut, fn, FN } from "./cloud.js";
+import { sb, cloud, initCloud, schedulePush, pull, push as cloudPush, signIn, signUp, signOut, fn, FN, backups, backupIfDue, listBackups, fetchBackup } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -193,7 +193,7 @@ let S;
 try { S = normalize(JSON.parse(localStorage.getItem(KEY) || "null")); } catch { S = fresh(); }
 const saveLocal = () => { _streak = null; localStorage.setItem(KEY, JSON.stringify(S)); };
 const save = () => { S.meta.updatedAt = Date.now(); saveLocal(); schedulePush(); };
-function applyRemote(data, userId) {
+function applyRemote(data, userId, how) {
   const active = S.fitness.active;
   S = normalize(data);
   if (!S.fitness.active && active) S.fitness.active = active;
@@ -201,7 +201,7 @@ function applyRemote(data, userId) {
   saveLocal();
   if (!S.onboarded) return render();
   render();
-  if (!sheetFn) toast("☁️ Veriler buluttan yüklendi");
+  if (!sheetFn) toast(how === "merge" ? "☁️ İki cihazdaki değişiklikler birleştirildi" : "☁️ Veriler buluttan yüklendi");
 }
 let _streak = null;
 navigator.storage?.persist?.();
@@ -1253,6 +1253,31 @@ function renderOnboarding() {
 }
 
 /* ---------- Bugün ---------- */
+/* ----- Veri sağlığı: boyut, hata günlüğü, bulut yedekleri ----- */
+const ERR_KEY = "birben-errors";
+const errLog = () => { try { return JSON.parse(localStorage.getItem(ERR_KEY) || "[]"); } catch { return []; } };
+function logErr(msg) { try { const L = errLog(); L.unshift({ at: Date.now(), v: APP_VERSION, msg: String(msg).slice(0, 300) }); localStorage.setItem(ERR_KEY, JSON.stringify(L.slice(0, 20))); } catch {} }
+addEventListener("error", (e) => logErr(`${e.message} @${(e.filename || "").split("/").pop()}:${e.lineno}`));
+addEventListener("unhandledrejection", (e) => logErr("Promise: " + (e.reason?.message || e.reason)));
+function dataSizeTxt() {
+  const b = (localStorage.getItem(KEY) || "").length * 2;
+  const kb = Math.round(b / 1024);
+  return `${kb > 1024 ? (kb / 1024).toFixed(1) + " MB" : kb + " KB"} / ~5 MB${b > 3 * 1048576 ? " ⚠️ dolmak üzere" : ""}`;
+}
+function errView() {
+  const L = errLog();
+  return `<div class="row between"><h2>Hata günlüğü</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Uygulamada bir şey ters giderse burada kaydı kalır. Bir sorun yaşarsan bunu kopyalayıp bana gönder.</p>
+  <div class="card tiny" style="font-family:monospace;white-space:pre-wrap;word-break:break-word">${L.map((x) => `${new Date(x.at).toLocaleString("tr-TR")} · v${x.v}\n${esc(x.msg)}`).join("\n\n") || "Kayıt yok"}</div>
+  <div class="row"><button class="btn grow" data-a="err-copy">Kopyala</button><button class="btn ghost grow" data-a="err-clear">Temizle</button></div>`;
+}
+function backupView() {
+  return `<div class="row between"><h2>Bulut yedekleri</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Her hafta otomatik bir kopya alınır, son 8'i saklanır. Bir şey bozulursa eski bir haftaya dönebilirsin. Dönmeden önce şu anki hâlin de yedeklenir.</p>
+  ${backups.error ? `<div class="card small warnbox">${esc(backups.error)}</div>` : ""}
+  ${!backups.loaded ? `<div class="card small muted">Yükleniyor…</div>` : backups.list.length ? backups.list.map((b) => `<div class="card row"><div class="grow"><b>${fmtDate(b.day)}</b><div class="tiny muted">${new Date(b.created_at).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}</div></div><button class="btn sm ghost" data-a="bk-restore" data-v="${b.day}">Geri dön</button></div>`).join("") : `<div class="card small muted">Henüz yedek yok.</div>`}
+  <button class="btn block mt" data-a="bk-now">Şimdi yedekle</button><div style="height:16px"></div>`;
+}
 /* ----- Bugün düzeni ----- */
 const TODAY_BLOCKS = [
   ["room", "🧍 Karakter ve oda", "Karakterin, level, seri, altın"],
@@ -2689,8 +2714,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.23";
+const APP_VERSION = "2.24";
 const CHANGELOG = [
+  { v: "2.24", t: "Daha güvenli veriler", items: ["☁️ İki cihazda aynı anda değişiklik yaparsan artık biri diğerini silmez, birleştirilir", "🗂 Her hafta otomatik <b>bulut yedeği</b>; son 8 haftaya geri dönebilirsin (Ben → Veriler)", "Veri boyutu ve hata günlüğü (bir sorun olursa kopyalayıp gönder)"] },
   { v: "2.23", t: "Bugün düzeni", items: ["⚙︎ Bugün ekranının en altında <b>Bugün ekranını düzenle</b>: kartları sırala, göster / katla / gizle", "Katlanan kartlar en alttaki \"Diğer kartlar\" kutusunda durur", "İstersen odayı gizleyip küçük karakter kartı kullan"] },
   { v: "2.22", t: "Final modu", items: ["🎓 Sınava <b>konu listesi</b> ekle: konular hazırlık günlerine dağıtılır, tekrarlar 1, 3 ve 7 gün sonraya kurulur, son gün genel tekrar", "Hazırlık görevi o günün konularını ve süresini gösterir; tikleyince konular çalışıldı sayılır", "Final haftasında ders işleri öne, proje/takım işleri geriye alınır (Plan → Okul → Final modu)", "🧮 <b>Finalden kaç almalıyım?</b> hesabı (sınava dokun)", "📊 <b>AGNO</b> hesaplayıcı (Plan → Okul)"] },
   { v: "2.21", t: "İbadet ve Yenilikler", items: ["🕌 İsteğe bağlı <b>İbadet</b>: konumuna göre namaz vakitleri, sıradaki vakte geri sayım, Ramazan'da iftar/sahur sayacı (Ben → İbadet'ten aç)", "✨ Bu ekran: her güncellemede yenilikler bir kez gösterilir; Ben → Yenilikler'den tekrar bakabilirsin"] },
@@ -2989,8 +3015,10 @@ function renderMe() {
   ${notifyCard()}
   <div class="section-title"><h2>Veriler</h2></div>
   <div class="card stack">
-    <div class="small muted">Verilerin sadece bu telefonda duruyor. Ara sıra yedek al (iCloud Drive'a kaydedebilirsin).</div>
-    <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Geri yükle</button></div>
+    <div class="small muted">${cloud.user ? "Verilerin bu telefonda ve bulutta. Bulut her hafta otomatik bir kopya alır; son 8 hafta saklanır." : "Verilerin sadece bu telefonda duruyor. Buluta giriş yap ya da ara sıra dosya olarak yedek al."}</div>
+    ${cloud.user ? `<button class="btn ghost block" data-a="bk-open">🗂 Bulut yedekleri${S.meta.backupAt ? ` · son: ${fmtShort(dkey(new Date(S.meta.backupAt)))}` : ""}</button>${backups.error ? `<div class="tiny red">${esc(backups.error)}</div>` : ""}` : ""}
+    <div class="row"><button class="btn ghost grow" data-a="export">⬇️ Dosyaya yedekle</button><button class="btn ghost grow" data-a="import">⬆️ Dosyadan yükle</button></div>
+    <div class="tiny muted">Veri boyutu: ${dataSizeTxt()}${errLog().length ? ` · <button class="btn sm ghost" data-a="err-open">Hata günlüğü (${errLog().length})</button>` : ""}</div>
   </div>
   <p class="tiny muted center mt2">Bir Ben · v${APP_VERSION}</p>
   <input type="file" id="import-file" accept="application/json,.json" class="hidden">`;
@@ -3910,6 +3938,20 @@ const A = {
     F = { courseId: el?.dataset?.c || S.school.courses[0].id, kind: "final", date: addDaysK(dkey(), 14), time: "09:00", room: "", prep: "14", optional: "0" };
     openSheet(examForm, true);
   },
+  "err-open": () => openSheet(errView, true),
+  "err-copy": async () => { try { await navigator.clipboard.writeText(JSON.stringify(errLog(), null, 1)); toast("Kopyalandı"); } catch { toast("Kopyalanamadı"); } },
+  "err-clear": () => { localStorage.removeItem(ERR_KEY); closeSheet(); render(); },
+  "bk-open": async () => { backups.loaded = false; openSheet(backupView, true); await listBackups(); rerenderSheet(); },
+  "bk-now": async () => { const ok = await backupIfDue(S, true); await listBackups(); rerenderSheet(); toast(ok ? "☁️ Yedeklendi" : backups.error || "Yedeklenemedi"); },
+  "bk-restore": async (el) => {
+    if (!confirm(`${fmtDate(el.dataset.v)} tarihli yedeğe dönülsün mü? Şu anki hâlin önce bugünün yedeği olarak kaydedilir.`)) return;
+    try {
+      const data = await fetchBackup(el.dataset.v); if (!data) return toast("Yedek bulunamadı");
+      await backupIfDue(S, true);
+      S = normalize(data); S.meta.updatedAt = Date.now(); saveLocal(); await cloudPush();
+      closeSheet(); render(); toast("↩︎ Yedeğe dönüldü");
+    } catch (e) { toast(e.message); }
+  },
   "layout-open": () => openSheet(layoutView, true),
   "layout-mini": () => { const L = layoutOf(); L.mini = !L.mini; save(); rerenderSheet(); render(); },
   "layout-mode": (el) => { const L = layoutOf(); L.mode[el.dataset.id] = el.dataset.v; save(); rerenderSheet(); render(); },
@@ -4394,13 +4436,14 @@ $("#tabbar").innerHTML = [
   ["today", "home", "Bugün"], ["tasks", "cal", "Plan"], null, ["fit", "dumb", "Gelişim"], ["me", "user", "Ben"],
 ].map((t) => t ? `<button data-tab="${t[0]}">${icon(t[1], "currentColor", 3)}<span>${t[2]}</span></button>`
   : `<button class="plus" data-a="quick" aria-label="Hızlı ekle">${icon("plus", "currentColor", 3)}</button>`).join("");
-initCloud({ get: () => S, apply: applyRemote, onChange: () => {
+initCloud({ get: () => S, apply: applyRemote, persist: saveLocal, onChange: () => {
   if (cloud.user && !S.prefs.cloudSeen) { S.prefs.cloudSeen = 1; save(); }
   if (!cloud.user && cloud.ready && S.prefs.cloudSeen) { S.prefs.cloudSeen = 0; save(); }
   pullInbox();
   if (!sheetFn) render();
 } });
 setInterval(() => { if (!document.hidden) pullInbox(); }, 60000);
+setTimeout(() => backupIfDue(S), 15000);
 if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
 render();
 if (S.fitness.active) openSheet(sessionView, true);

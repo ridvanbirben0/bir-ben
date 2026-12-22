@@ -1,3 +1,4 @@
+import { mergeStates } from "./merge.js";
 // Bulut senkronu (Supabase). Tüm uygulama durumu tek bir JSON satırı olarak saklanır.
 const SB_URL = "https://nptioymnhqhjahztagzz.supabase.co";
 const SB_KEY = "sb_publishable_Bx7dHXwB_SJNhTjn1IX_ng_sx0pWFBy"; // herkese açık anahtar; veriyi RLS korur
@@ -85,7 +86,15 @@ export async function pull() {
       cloud.busy = false;
       if (useCloud) H.apply(data.data, cloud.user.id);
       else await push();
+    } else if (local.onboarded && local.meta?.syncedAt && localMs > local.meta.syncedAt && remoteMs > local.meta.syncedAt && remoteMs !== localMs) {
+      // İki cihaz da son senkrondan beri değişmiş: birleştir
+      const merged = localMs > remoteMs ? mergeStates(local, data.data) : mergeStates(data.data, local);
+      merged.meta = { ...(merged.meta || {}), updatedAt: Date.now(), syncedAt: remoteMs };
+      H.apply(merged, cloud.user.id, "merge");
+      cloud.busy = false;
+      await push();
     } else if (!local.onboarded || remoteMs > localMs) {
+      data.data.meta = { ...(data.data.meta || {}), syncedAt: remoteMs };
       H.apply(data.data, cloud.user.id);
       cloud.busy = false;
     } else if (localMs > remoteMs) {
@@ -117,6 +126,8 @@ export async function push() {
       updated_at: new Date(st.meta.updatedAt || Date.now()).toISOString(),
     });
     if (error) throw error;
+    st.meta.syncedAt = st.meta.updatedAt || Date.now();
+    H.persist?.();
     cloud.lastSync = Date.now();
     cloud.error = "";
   } catch (e) {
@@ -144,4 +155,40 @@ export async function signUp(email, password) {
 export async function signOut() {
   await flush();
   await sb.auth.signOut();
+}
+
+// Haftalık otomatik bulut yedeği (user_backups tablosu, son 8 kopya)
+export const backups = { list: [], error: "", loaded: false };
+const noTable = (e) => /user_backups|relation|schema cache/i.test(e?.message || "");
+export async function backupIfDue(st, force = false) {
+  if (!sb || !cloud.user || !st.onboarded) return false;
+  const last = st.meta?.backupAt || 0;
+  if (!force && Date.now() - last < 7 * 864e5) return false;
+  const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  try {
+    const { error } = await sb.from("user_backups").upsert({ user_id: cloud.user.id, day, data: st });
+    if (error) throw error;
+    st.meta.backupAt = Date.now(); H.persist?.();
+    const { data } = await sb.from("user_backups").select("day").eq("user_id", cloud.user.id).order("day", { ascending: false });
+    const old = (data || []).slice(8).map((x) => x.day);
+    if (old.length) await sb.from("user_backups").delete().eq("user_id", cloud.user.id).in("day", old);
+    backups.error = "";
+    return true;
+  } catch (e) {
+    backups.error = noTable(e) ? "Yedek tablosu yok: Supabase'te step4.sql'i çalıştır" : tr(e.message || String(e));
+    return false;
+  }
+}
+export async function listBackups() {
+  if (!sb || !cloud.user) return [];
+  const { data, error } = await sb.from("user_backups").select("day, created_at").eq("user_id", cloud.user.id).order("day", { ascending: false });
+  backups.loaded = true;
+  if (error) { backups.error = noTable(error) ? "Yedek tablosu yok: Supabase'te step4.sql'i çalıştır" : tr(error.message); backups.list = []; }
+  else { backups.error = ""; backups.list = data || []; }
+  return backups.list;
+}
+export async function fetchBackup(day) {
+  const { data, error } = await sb.from("user_backups").select("data").eq("user_id", cloud.user.id).eq("day", day).maybeSingle();
+  if (error) throw new Error(tr(error.message));
+  return data?.data || null;
 }
