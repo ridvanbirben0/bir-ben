@@ -2747,8 +2747,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.25";
+const APP_VERSION = "2.26";
 const CHANGELOG = [
+  { v: "2.26", t: "Bildirim merkezi", items: ["🔔 Her bildirim türünü ayrı ayrı aç/kapa (Ben → Bildirimler → Ayarlar)", "🤫 Sessiz saatler ve günlük bildirim sınırı (ilaç hatırlatmaları hep gelir)"] },
   { v: "2.25", t: "Gerçek süreler", items: ["⏱ Görevi bitirince <b>ne kadar sürdü?</b> diye sorar (tek dokunuş)", "Planlayıcı tahminlerini senin gerçek sürelerine göre düzeltir; Neden? ekranında görürsün", "Haftalık raporda tahmin isabetin", "İstemezsen: Bugün ekranını düzenle → Görev bitince süre sor"] },
   { v: "2.24", t: "Daha güvenli veriler", items: ["☁️ İki cihazda aynı anda değişiklik yaparsan artık biri diğerini silmez, birleştirilir", "🗂 Her hafta otomatik <b>bulut yedeği</b>; son 8 haftaya geri dönebilirsin (Ben → Veriler)", "Veri boyutu ve hata günlüğü (bir sorun olursa kopyalayıp gönder)"] },
   { v: "2.23", t: "Bugün düzeni", items: ["⚙︎ Bugün ekranının en altında <b>Bugün ekranını düzenle</b>: kartları sırala, göster / katla / gizle", "Katlanan kartlar en alttaki \"Diğer kartlar\" kutusunda durur", "İstersen odayı gizleyip küçük karakter kartı kullan"] },
@@ -3079,12 +3080,27 @@ function notifyCard() {
     <div class="small muted">${n.morningOn ? `☀️ ${n.morning}` : ""} ${n.eveningOn ? `· 🌙 ${n.evening}` : ""} ${n.ig.enabled ? `· 📵 Instagram ${n.ig.start}-${n.ig.end}, ${n.ig.limit} dk` : ""}</div></div><span class="pill green">Açık</span></div>
     <div class="row"><button class="btn ghost grow sm" data-a="notify-open">⚙️ Ayarlar & Instagram</button><button class="btn ghost sm" data-a="push-test">Test</button></div></div>`;
 }
+const NOTIF_TYPES = [
+  ["morning", "☀️ Sabah planı", "Günün görevleri, dersler, sınavlar"], ["evening", "🌙 Akşam kontrolü", "Görev kaldıysa seri uyarısı"],
+  ["class", "📚 Ders öncesi", "Dersten 15 dk önce"], ["exam", "📝 Sınav arifesi", "Sınavdan önceki akşam"],
+  ["task", "⏰ Saatli görevler", "Saati gelen görev"], ["med", "💊 İlaç", "Doz saati ve hatırlatma"],
+  ["bed", "🛏 Yatma vakti", "Yatmadan 30 dk önce"], ["namaz", "🕌 Namaz vakitleri", "İbadet açıksa"],
+  ["weekly", "📊 Haftalık özet", "Pazar akşamı"], ["ig", "📵 Instagram", "Uzun süre açık kalınca"], ["focus", "⏳ Odak bitişi", "Odak sayacı bitince"],
+];
 function notifyForm() {
   const hookUrl = (e) => `${FN}?a=hook&t=${S.notify.hookToken}&e=${e}`;
   return `<div class="row between"><h2>🔔 Bildirim ayarları</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
   <h3 class="mt2">Günlük hatırlatmalar</h3>
   <label class="f"><span>☀️ Sabah planı</span><div class="row">${inp("morning", "time")}${seg("morningOn", [["1", "Açık"], ["0", "Kapalı"]], F.morningOn)}</div></label>
   <label class="f"><span>🌙 Akşam kontrolü (görev kaldıysa)</span><div class="row">${inp("evening", "time")}${seg("eveningOn", [["1", "Açık"], ["0", "Kapalı"]], F.eveningOn)}</div></label>
+  <h3 class="mt2">Hangi bildirimler gelsin?</h3>
+  <div class="card">${NOTIF_TYPES.map(([k, l, d]) => `<div class="row between" style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="grow"><b>${l}</b><div class="tiny muted">${d}</div></div>${togBtn("nt-type\" data-v=\"" + k, S.notify.types?.[k] !== false)}</div>`).join("")}</div>
+  <h3 class="mt2">🤫 Sessiz saatler</h3>
+  <p class="small muted">Bu aralıkta bildirim gelmez (ilaç hatırlatması hariç).</p>
+  <label class="f"><span>Sessiz saatler</span>${seg("qOn", [["1", "Açık"], ["0", "Kapalı"]], F.qOn)}</label>
+  <div class="row"><label class="f grow"><span>Başlangıç</span>${inp("qFrom", "time")}</label><label class="f grow"><span>Bitiş</span>${inp("qTo", "time")}</label></div>
+  <label class="f"><span>Günde en fazla kaç bildirim?</span>${seg("cap", [["0", "Sınırsız"], ["6", "6"], ["10", "10"], ["15", "15"]], F.cap)}</label>
+  <p class="tiny muted">Sınır dolunca sadece ilaç hatırlatmaları gelmeye devam eder.</p>
   <h3 class="mt2">📵 Instagram uyarısı</h3>
   <p class="small muted">Bu saat aralığında Instagram'ı açıp belirlediğin süre boyunca kapatmazsan bildirim gelir. 10 dk sonra bir kez daha hatırlatır.</p>
   <label class="f"><span>Uyarı</span>${seg("igOn", [["1", "Açık"], ["0", "Kapalı"]], F.igOn)}</label>
@@ -3452,10 +3468,14 @@ const A = {
   "notify-open": () => {
     const n = S.notify;
     if (!n.hookToken) { n.hookToken = newToken(); save(); }
-    F = { morning: n.morning, evening: n.evening, morningOn: n.morningOn ? "1" : "0", eveningOn: n.eveningOn ? "1" : "0", igOn: n.ig.enabled ? "1" : "0", igStart: n.ig.start, igEnd: n.ig.end, igLimit: String(n.ig.limit) };
+    const q = n.quiet || { on: false, from: "00:30", to: "08:00" };
+    F = { qOn: q.on ? "1" : "0", qFrom: q.from, qTo: q.to, cap: String(n.cap || 0), morning: n.morning, evening: n.evening, morningOn: n.morningOn ? "1" : "0", eveningOn: n.eveningOn ? "1" : "0", igOn: n.ig.enabled ? "1" : "0", igStart: n.ig.start, igEnd: n.ig.end, igLimit: String(n.ig.limit) };
     openSheet(notifyForm, true);
   },
+  "nt-type": (el) => { S.notify.types ||= {}; const k = el.dataset.v; S.notify.types[k] = S.notify.types[k] === false; save(); rerenderSheet(); },
   "notify-save": () => {
+    S.notify.quiet = { on: F.qOn === "1", from: F.qFrom || "00:30", to: F.qTo || "08:00" };
+    S.notify.cap = +F.cap || 0;
     Object.assign(S.notify, { morning: F.morning || "08:30", evening: F.evening || "21:00", morningOn: F.morningOn === "1", eveningOn: F.eveningOn === "1" });
     Object.assign(S.notify.ig, { enabled: F.igOn === "1", start: F.igStart || "12:00", end: F.igEnd || "15:00", limit: +F.igLimit || 20 });
     save(); closeSheet(); render(); toast("Kaydedildi ✓");

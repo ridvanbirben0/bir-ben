@@ -52,7 +52,35 @@ const toMin = (hm: string) => { const [h, m] = String(hm || "0:0").split(":").ma
 const wday = (k: string) => { const [y, m, d] = k.split("-").map(Number); return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; };
 
 /* ---------- bildirim gönderme ---------- */
+// Bildirim merkezi: tür aç/kapa, sessiz saatler, günlük üst sınır (kullanıcının uygulamadaki ayarı)
+const _nprefs = new Map<string, Record<string, any>>();
+async function nprefs(uid: string) {
+  if (!_nprefs.has(uid)) {
+    const { data } = await db.from("user_state").select("data").eq("user_id", uid).maybeSingle();
+    _nprefs.set(uid, (data?.data as any)?.notify || {});
+  }
+  return _nprefs.get(uid)!;
+}
+const EXEMPT = ["med", "test"];
+async function gate(userId: string, topic?: string) {
+  if (!topic || topic === "test") return true;
+  const n = await nprefs(userId);
+  if (n.types && n.types[topic] === false) return false;
+  if (EXEMPT.includes(topic)) return true;
+  const t = nowTR();
+  if (n.quiet?.on) {
+    const a = toMin(n.quiet.from || "00:30"), b = toMin(n.quiet.to || "08:00");
+    const inQ = a <= b ? t.min >= a && t.min < b : t.min >= a || t.min < b;
+    if (inQ) return false;
+  }
+  if (+n.cap > 0) {
+    const { count } = await db.from("notif_log").select("kind", { count: "exact", head: true }).eq("user_id", userId).eq("day", t.day).like("kind", "sent:%");
+    if ((count || 0) >= +n.cap) return false;
+  }
+  return true;
+}
 async function sendTo(userId: string, payload: Record<string, unknown>, topic?: string) {
+  if (!(await gate(userId, topic))) return 0;
   const { vapid } = await secrets();
   const { data: subs } = await db.from("push_subs").select("id, sub").eq("user_id", userId);
   let sent = 0;
@@ -71,6 +99,7 @@ async function sendTo(userId: string, payload: Record<string, unknown>, topic?: 
       console.log("push istisna", code, String(e));
     }
   }
+  if (sent && topic && topic !== "test") await db.from("notif_log").insert({ user_id: userId, kind: "sent:" + topic + ":" + Date.now(), day: nowTR().day });
   return sent;
 }
 async function once(userId: string, kind: string, day: string) {
@@ -272,6 +301,7 @@ function medDoses(st: any, day: string) {
 
 /* ---------- dakikalık iş ---------- */
 async function tick() {
+  _nprefs.clear();
   const now = new Date().toISOString();
   // 1) zamanı gelen kuyruk bildirimleri
   const { data: due } = await db.from("push_queue").select("*").eq("sent", false).lte("send_at", now).limit(100);
