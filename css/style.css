@@ -470,3 +470,7 @@ textarea{width:100%;background:var(--field);color:var(--ink);border:2px solid va
 .tog i{position:absolute;top:3px;left:3px;width:20px;height:20px;background:var(--muted);transition:left .15s}
 .tog.on{border-color:var(--acc)}
 .tog.on i{left:25px;background:var(--acc)}
+
+.fold>summary{list-style:none;cursor:pointer}
+.fold>summary::-webkit-details-marker{display:none}
+.fold[open]>summary{margin-bottom:8px}

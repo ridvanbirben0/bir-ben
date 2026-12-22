@@ -1253,6 +1253,56 @@ function renderOnboarding() {
 }
 
 /* ---------- Bugün ---------- */
+/* ----- Bugün düzeni ----- */
+const TODAY_BLOCKS = [
+  ["room", "🧍 Karakter ve oda", "Karakterin, level, seri, altın"],
+  ["nudge", "⏳ Gün sonu uyarısı", "Akşam kalan görev hatırlatması"],
+  ["focus", "🎧 Odak sayacı", "Sadece odak modu açıkken"],
+  ["workout", "🏋️ Antrenman", "Sadece antrenman günlerinde"],
+  ["sleep", "🌙 Uyku", "Uyku girişi ve yatma vakti"],
+  ["school", "📚 Okul ve final modu", "Bugünkü dersler, sınavlar"],
+  ["meds", "💊 İlaçlar", "İlaç takibi açıksa"],
+  ["plan", "✅ Bugünün planı", "Görevlerin (gizlenemez)"],
+  ["ibadet", "🕌 İbadet", "İbadet açıksa vakitler"],
+  ["goalsug", "🎯 Hedef önerisi", "Bugüne eklenecek hedef adımı"],
+  ["barrier", "🧩 Engel hatırlatması", "Eğer–o zaman planların"],
+  ["free", "🛡 Özgürlük girişi", "Bağımlılık takibi"],
+  ["life", "🧾 Fatura ve garaj uyarıları", "Yaklaşan ödeme ve bakım"],
+  ["chores", "🧹 Sorumluluklar", "Zamanı gelen ev işleri"],
+  ["report", "📈 Haftalık rapor kartı", "Pazar akşamı"],
+  ["focusweek", "🔭 Haftanın odağı", "Haftalık hedef cümlen"],
+  ["pet", "🐾 Evcil hayvan", "Sahiplenme kartı"],
+  ["sos", "🆘 Kriz butonu", "İstek geldiğinde"],
+];
+const LAYOUT_DEFAULT = TODAY_BLOCKS.map((b) => b[0]);
+function layoutOf() {
+  const L = (S.prefs.todayLayout ||= { order: [...LAYOUT_DEFAULT], mode: {}, mini: false });
+  for (const id of LAYOUT_DEFAULT) if (!L.order.includes(id)) L.order.splice(LAYOUT_DEFAULT.indexOf(id), 0, id);
+  L.order = L.order.filter((id) => LAYOUT_DEFAULT.includes(id));
+  return L;
+}
+function todayBlocks(H, pinned) {
+  const L = layoutOf(), out = [], folded = [];
+  for (const id of L.order) {
+    let html = id === "room" && L.mini ? H.roomMini : H[id];
+    if (id === "room") html += pinned;
+    if (!html) continue;
+    const m = id === "plan" ? "show" : L.mode[id] || "show";
+    if (m === "hide") continue;
+    if (m === "fold" && id !== "room") folded.push(html); else out.push(html);
+  }
+  return out.join("\n") + (folded.length ? `<details class="fold mt"><summary class="btn ghost block">Diğer kartlar (${folded.length})</summary>${folded.join("\n")}</details>` : "");
+}
+function layoutView() {
+  const L = layoutOf(), meta = Object.fromEntries(TODAY_BLOCKS.map((b) => [b[0], b]));
+  return `<div class="row between"><h2>Bugün düzeni</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Kartları sırala. <b>Göster</b>: her zaman yerinde. <b>Katla</b>: en alttaki "Diğer kartlar" kutusuna girer. <b>Gizle</b>: hiç görünme. Çoğu kart zaten sadece gerektiğinde çıkar.</p>
+  <div class="card row between"><div><b>Küçük karakter kartı</b><div class="tiny muted">Odayı gizler, sadece level ve XP çubuğu kalır</div></div>${togBtn("layout-mini", L.mini)}</div>
+  ${L.order.map((id, i) => { const b = meta[id], m = id === "plan" ? "show" : L.mode[id] || "show"; return `<div class="card" style="padding:12px"><div class="row" style="gap:8px"><div class="grow"><b>${b[1]}</b><div class="tiny muted">${b[2]}</div></div>
+    <button class="icon-btn" data-a="layout-mv" data-id="${id}" data-v="-1" ${i ? "" : "disabled"} aria-label="Yukarı">↑</button><button class="icon-btn" data-a="layout-mv" data-id="${id}" data-v="1" ${i < L.order.length - 1 ? "" : "disabled"} aria-label="Aşağı">↓</button></div>
+    ${id === "plan" ? "" : `<div class="seg mt" style="grid-template-columns:repeat(3,1fr)">${[["show", "Göster"], ["fold", "Katla"], ["hide", "Gizle"]].map(([v, l]) => `<button data-a="layout-mode" data-id="${id}" data-v="${v}" class="${m === v ? "on" : ""}">${l}</button>`).join("")}</div>`}</div>`; }).join("")}
+  <button class="btn ghost block mt" data-a="layout-reset">Varsayılana dön</button><div style="height:16px"></div>`;
+}
 function renderToday() {
   _plan = null;
   const k = dkey();
@@ -1297,7 +1347,7 @@ function renderToday() {
     <div class="grow"><div class="date">${fmtDate(k)}</div><h1 style="margin-top:4px">${greet}${S.profile.name ? ", " + esc(S.profile.name) : ""}</h1></div>
     <span class="lv-badge">LV ${li.level}</span>
   </div>
-  <div class="card room-card">
+  ${todayBlocks({ room: `<div class="card room-card">
     ${roomHtml()}
     <div class="room-info">
       <div class="row between"><span class="title-badge">${titleOf(li.level)}</span><span class="tiny muted">${li.into} / ${li.need} XP</span></div>
@@ -1305,33 +1355,24 @@ function renderToday() {
       <div class="chips"><span class="chip">Seri <b>${st.total}</b></span>${S.me?.penalty ? "" : `<span class="chip">Kalkan <b>${S.shields}</b></span>`}<span class="chip">Altın <b>${S.gold}</b></span>${mult ? `<span class="chip">Bonus <b>×${(1 + mult / 100).toFixed(2)}</b></span>` : ""}</div>
     <div class="quote" style="margin-top:4px">“${esc(quote)}”</div>
     </div>
-  </div>
-  ${reportCard()}
-  ${focusOfWeek()}
-  ${petAdoptCard()}
-  ${startChecklist()}
+  </div>`,
+    roomMini: `<div class="card row mt" style="gap:12px"><div class="grow"><div class="row between"><span class="title-badge">LV ${li.level} · ${titleOf(li.level)}</span><span class="tiny muted">${li.into}/${li.need} XP</span></div>${xpBlocks(li.pct)}<div class="tiny muted">Seri ${st.total} · Altın ${S.gold}${S.me?.penalty ? "" : ` · Kalkan ${S.shields}`}</div></div></div>`,
+    report: reportCard(), focusweek: focusOfWeek(), pet: petAdoptCard(), nudge, sleep: sleepCard(), ibadet: ibadetCard(), focus: focusCard,
+    goalsug: goalSuggestCard(), barrier: barNudgeCard(), meds: medsCard(), workout: workoutCard, free: freeEnsure() && freeCheckinCard(), school: todaySchool(),
+    life: lifeAlertsCard(),
+    plan: `${planSection()}
+  ${ds.s ? `<div class="row between tiny muted" style="margin:10px 2px 4px"><span>Bugün</span><b class="${doneCount === ds.s ? "green" : ""}">${doneCount}/${ds.s}</b></div><div class="daybar" style="margin:0 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}`,
+    chores: (() => { const due = S.chores.filter((c) => choreState(c).status !== "ok"); return due.length ? `<div class="section-title"><h2>Sorumluluklar</h2><span class="small muted">${due.length}</span></div>${due.map((c) => choreRow(c, true)).join("")}` : ""; })(),
+    sos: sosButton(),
+  }, `${startChecklist()}
   ${!S.me?.done ? `<div class="card mt accent"><div class="label" style="color:var(--acc)">Karakter Oluşturma</div><b class="px-font" style="font-size:17px">Seni tanıyalım</b>
     <p class="small muted" style="margin:6px 0 10px">~10 dakikalık test: sınıfın, zayıf noktan, sana özel XP kuralları ve öneriler.${S.meDraft ? " Kaldığın yerden devam edebilirsin." : ""}</p>
-    <button class="btn sm" data-a="persona-open">${S.meDraft ? "Devam et" : "Teste başla"}</button></div>` : ""}
-  ${nudge}
-  ${sleepCard()}
-  ${ibadetCard()}
-  ${focusCard}
-  ${goalSuggestCard()}
-  ${barNudgeCard()}
-  ${medsCard()}
-  ${workoutCard}
-  ${freeEnsure() && freeCheckinCard()}
-  ${todaySchool()}
-  ${lifeAlertsCard()}
-  ${planSection()}
-  ${ds.s ? `<div class="row between tiny muted" style="margin:10px 2px 4px"><span>Bugün</span><b class="${doneCount === ds.s ? "green" : ""}">${doneCount}/${ds.s}</b></div><div class="daybar" style="margin:0 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}
-  ${(() => { const due = S.chores.filter((c) => choreState(c).status !== "ok"); return due.length ? `<div class="section-title"><h2>Sorumluluklar</h2><span class="small muted">${due.length}</span></div>${due.map((c) => choreRow(c, true)).join("")}` : ""; })()}
-  ${sosButton()}
+    <button class="btn sm" data-a="persona-open">${S.meDraft ? "Devam et" : "Teste başla"}</button></div>` : ""}`)}
   <div class="row mt">
     <button class="btn ghost grow" data-a="focus-open">Odak modu</button>
     <button class="btn ghost grow" data-a="add-task" data-v="repeat">＋ Tekrar eden görev</button>
-  </div>`;
+  </div>
+  <button class="btn ghost block mt" data-a="layout-open">⚙︎ Bugün ekranını düzenle</button>`;
 }
 function questHtml(t, xpGiven, opt = {}) {
   const done = xpGiven !== undefined;
@@ -2648,8 +2689,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.22";
+const APP_VERSION = "2.23";
 const CHANGELOG = [
+  { v: "2.23", t: "Bugün düzeni", items: ["⚙︎ Bugün ekranının en altında <b>Bugün ekranını düzenle</b>: kartları sırala, göster / katla / gizle", "Katlanan kartlar en alttaki \"Diğer kartlar\" kutusunda durur", "İstersen odayı gizleyip küçük karakter kartı kullan"] },
   { v: "2.22", t: "Final modu", items: ["🎓 Sınava <b>konu listesi</b> ekle: konular hazırlık günlerine dağıtılır, tekrarlar 1, 3 ve 7 gün sonraya kurulur, son gün genel tekrar", "Hazırlık görevi o günün konularını ve süresini gösterir; tikleyince konular çalışıldı sayılır", "Final haftasında ders işleri öne, proje/takım işleri geriye alınır (Plan → Okul → Final modu)", "🧮 <b>Finalden kaç almalıyım?</b> hesabı (sınava dokun)", "📊 <b>AGNO</b> hesaplayıcı (Plan → Okul)"] },
   { v: "2.21", t: "İbadet ve Yenilikler", items: ["🕌 İsteğe bağlı <b>İbadet</b>: konumuna göre namaz vakitleri, sıradaki vakte geri sayım, Ramazan'da iftar/sahur sayacı (Ben → İbadet'ten aç)", "✨ Bu ekran: her güncellemede yenilikler bir kez gösterilir; Ben → Yenilikler'den tekrar bakabilirsin"] },
   { v: "2.20", t: "Kontrol sende", items: ["Her görevde ⋯ → <b>Bugüne ekle</b> / <b>Başka bir güne koy</b>", "Bugün'de ↕️ ile <b>kendi sıran</b>", "Plan düzenlemede her işin gününü sen seçebilirsin", "Görev formunda \"hangi gün\" ve \"son tarih\" ayrı"] },
@@ -3868,6 +3910,11 @@ const A = {
     F = { courseId: el?.dataset?.c || S.school.courses[0].id, kind: "final", date: addDaysK(dkey(), 14), time: "09:00", room: "", prep: "14", optional: "0" };
     openSheet(examForm, true);
   },
+  "layout-open": () => openSheet(layoutView, true),
+  "layout-mini": () => { const L = layoutOf(); L.mini = !L.mini; save(); rerenderSheet(); render(); },
+  "layout-mode": (el) => { const L = layoutOf(); L.mode[el.dataset.id] = el.dataset.v; save(); rerenderSheet(); render(); },
+  "layout-mv": (el) => { const L = layoutOf(), i = L.order.indexOf(el.dataset.id), j = i + +el.dataset.v; if (j < 0 || j >= L.order.length) return; [L.order[i], L.order[j]] = [L.order[j], L.order[i]]; save(); rerenderSheet(); render(); },
+  "layout-reset": () => { S.prefs.todayLayout = null; layoutOf(); save(); rerenderSheet(); render(); },
   "exam-open": (el) => { UI.examId = el.dataset.id; F = { topicsTxt: "" }; openSheet(examView, true); },
   "ex-tadd": () => {
     const e = S.school.exams.find((x) => x.id === UI.examId); if (!e) return;

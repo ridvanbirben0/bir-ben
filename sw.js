@@ -1,5 +1,5 @@
 // Bir Ben service worker: önce ağ, çevrimdışıyken önbellek.
-const CACHE = "birben-v33";
+const CACHE = "birben-v34";
 const SHELL = [
   "./",
   "./index.html",
