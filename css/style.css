@@ -477,3 +477,6 @@ textarea{width:100%;background:var(--field);color:var(--ink);border:2px solid va
 #undo-bar.tall{flex-direction:column;align-items:stretch}
 .durask{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
 #undo-bar .durask button{color:var(--ink);border-color:var(--line2);padding:6px 10px;font-size:13px}
+.readable .btn,.readable .label,.readable .chip,.readable .topbar .date,.readable .xp-tag,.readable .diff,.readable .title-badge,.readable .seg button,.readable #tabbar button,.readable .pill,.readable .section-title h2{font-family:inherit;letter-spacing:normal}
+.readable .section-title h2{font-weight:800}
+.readable #undo-bar button,.readable #tabbar *,.readable .toast,.readable .qnum{font-family:inherit;letter-spacing:normal}

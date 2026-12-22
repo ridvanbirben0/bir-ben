@@ -58,4 +58,15 @@ t("namaz vakitleri (İzmir, Diyanet ±1 dk)", () => {
   const p = prayerTimes("2026-12-11", 38.4237, 27.1428, 3);
   assert.equal(p.ogle.hm, "13:10"); assert.equal(p.aksam.hm, "17:58");
 });
-console.log(process.exitCode ? "BAŞARISIZ" : `✓ ${n} test geçti`);
+
+import { deriveKey, newSalt, seal, open as unseal } from "../js/vault.js";
+{
+  const salt = newSalt(), key = await deriveKey("482913", salt);
+  const blob = await seal({ cig: { "2026-12-01": 3 } }, { key, salt });
+  const back = await unseal(blob, key);
+  if (JSON.stringify(back) !== JSON.stringify({ cig: { "2026-12-01": 3 } })) { console.error("✗ şifreleme gidiş-dönüş"); process.exitCode = 1; } else n++;
+  let bad = false; try { await unseal(blob, await deriveKey("000000", salt)); } catch { bad = true; }
+  if (!bad) { console.error("✗ yanlış PIN çözmemeli"); process.exitCode = 1; } else n++;
+  if (JSON.stringify(blob).includes("2026-12-01")) { console.error("✗ blob düz metin içeriyor"); process.exitCode = 1; } else n++;
+  console.log(process.exitCode ? "BAŞARISIZ" : `✓ toplam ${n} test geçti`);
+}

@@ -19,6 +19,7 @@ import { COMB, STRATEGY, SITUATIONS, evidence } from "./barriers.js";
 import { parsePlan, SAMPLE as TP_SAMPLE } from "./nlp.js";
 import { studyPlan, pace as exPace, needed as gradeNeed, gpa as calcGpa, LETTERS, dayMinutes, LEARN_MIN, REVIEW_MIN } from "./exam.js";
 import { prayerTimes, nextPrayer, currentPrayer, hijri, PRAYERS, PRAYABLE, PRAYER_NAME } from "./prayer.js";
+import { deriveKey, newSalt, remember, loadKey, forget as forgetKey, seal, open as unseal } from "./vault.js";
 import { sb, cloud, initCloud, schedulePush, pull, push as cloudPush, signIn, signUp, signOut, fn, FN, backups, backupIfDue, listBackups, fetchBackup } from "./cloud.js";
 
 /* ---------------- Yardımcılar ---------------- */
@@ -502,12 +503,14 @@ function openSheet(fn, full = false) {
   sheetFn = fn;
   $("#sheet-root").innerHTML = `<div class="sheet-backdrop" data-a="${full ? "" : "close-sheet"}"></div><div class="sheet ${full ? "full" : ""}" id="sheet">${full ? "" : '<div class="grab"></div>'}<div id="sheet-body"></div></div>`;
   $("#sheet-body").innerHTML = fn();
+  a11y($("#sheet-body"));
 }
 function rerenderSheet() {
   const sh = $("#sheet");
   if (!sh || !sheetFn) return;
   const top = sh.scrollTop;
   $("#sheet-body").innerHTML = sheetFn();
+  a11y($("#sheet-body"));
   sh.scrollTop = top;
 }
 function closeSheet() { $("#sheet-root").innerHTML = ""; sheetFn = null; F = {}; }
@@ -624,7 +627,15 @@ function render() {
   tb.querySelectorAll("button[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabOf));
   const map = { today: renderToday, tasks: renderTasks, fit: renderFit, rewards: renderRewards, wallet: renderWallet, garage: renderGarage, report: renderReport, ibadet: renderIbadet, me: renderMe };
   app.innerHTML = map[UI.tab]();
+  document.body.classList.toggle("readable", S.prefs.font === "readable");
+  a11y(app);
   if (UI.tour != null) drawTour();
+}
+// Simge butonlarına ekran okuyucu (VoiceOver) etiketi
+const A11Y = { "✕": "Kapat", "＋": "Ekle", "+": "Ekle", "‹": "Geri", "›": "İleri", "↑": "Yukarı", "↓": "Aşağı", "⋯": "Seçenekler", "⌫": "Sil", "↕️": "Sırala" };
+function a11y(root) {
+  if (!root) return;
+  for (const b of root.querySelectorAll("button:not([aria-label])")) { const t = b.textContent.trim(); if (A11Y[t]) b.setAttribute("aria-label", A11Y[t]); }
 }
 
 /* ---------- Karakter oluşturucu ---------- */
@@ -912,6 +923,26 @@ function attWarnings() {
   return risky.map(({ c, L }) => `<div class="card mt" style="border-color:var(--warn)"><div class="label" style="color:var(--warn)">Devam uyarısı</div>
     <b class="px-font" style="font-size:16px">${esc(c.name)} · ${L.pctTxt}</b><p class="small" style="margin:6px 0 0">${L.a.canMiss < 0 ? `Kalan derslerin hepsine girsen bile %${Math.round(L.a.min * 100)} altında kalıyorsun. Hocanla ya da danışmanınla konuş.` : L.a.canMiss === 0 ? "Dönem sonuna kadar <b>hiçbir</b> saati kaçırmaman lazım." : `Dönem sonuna kadar en fazla <b>${L.a.canMiss} saat</b> kaçırabilirsin.`}</p></div>`).join("");
 }
+/* ----- Özgürlük şifreleme (bulut kopyası) ----- */
+async function vaultOut(st) {
+  if (st.freeEnc && !st.free?.pinHash) return { ...st, free: st.freeEnc, freeEnc: undefined };
+  if (!st.free?.pinHash) return st;
+  const k = await loadKey();
+  if (!k) return st; // anahtar yoksa (PIN bu sürümden önce konduysa) bir kez kilidi açınca şifrelemeye başlar
+  return { ...st, free: { ...(await seal(st.free, k)), len: st.free.pinLen || 4 }, freeEnc: undefined };
+}
+async function vaultIn(data) {
+  if (!data?.free?.__enc) return data;
+  const k = await loadKey();
+  if (k && k.salt === data.free.salt) { try { return { ...data, free: await unseal(data.free, k.key), freeEnc: undefined }; } catch {} }
+  // çözülemedi: yerel düz kopyayı koru, şifreli bloğu sakla
+  return { ...data, free: S.free && !S.freeEnc ? S.free : freshFree(), freeEnc: data.free };
+}
+const pinLen = () => (F.setPin ? 6 : S.freeEnc ? S.freeEnc.len || 4 : S.free?.pinLen || 4);
+async function vaultSetPin(pin) {
+  const salt = S.free.encSalt || (S.free.encSalt = newSalt());
+  await remember(await deriveKey(pin, salt), salt);
+}
 /* ----- Haftalık meydan okumalar ----- */
 const CH_TEMPLATES = [
   { id: "won5", t: "5 gün planının %60'ını bitir", ic: "✅", xp: 80, ok: () => true, val: (w) => w.won, target: 5 },
@@ -962,8 +993,8 @@ function energyCard() {
   if (S.prefs.energyAsk === false) return "";
   const slot = energySlot(); if (!slot) return "";
   const k = dkey(); if (S.energy?.[k]?.[slot]) return "";
-  return `<div class="card row mt" style="gap:10px;padding:12px"><div class="grow"><b class="small">Enerjin şu an nasıl?</b><div class="tiny muted">Planlayıcı zor işleri senin gerçek enerji saatlerine koymayı öğrenir</div></div></div>
-  <div class="seg mt" style="grid-template-columns:repeat(5,1fr);margin-top:-6px">${EN_LEVELS.map(([v, e]) => `<button data-a="energy" data-v="${v}" aria-label="Enerji ${v}" style="font-size:20px">${e}</button>`).join("")}</div>`;
+  return `<div class="card mt" style="padding:12px"><b class="small">Enerjin şu an nasıl?</b><div class="tiny muted">Planlayıcı zor işleri senin gerçek enerji saatlerine koymayı öğrenir</div>
+  <div class="seg grid4 mt" style="grid-template-columns:repeat(5,minmax(0,1fr))">${EN_LEVELS.map(([v, e]) => `<button data-a="energy" data-v="${v}" aria-label="Enerji ${v} / 5" style="font-size:20px;min-height:46px;padding:6px 0">${e}</button>`).join("")}</div></div>`;
 }
 function learnedPeak() {
   const E = S.energy || {}, by = {};
@@ -1311,9 +1342,11 @@ function sosView() {
     <button class="btn block mt2" data-a="sos-close">Tamam</button>`;
 }
 function freePinView() {
-  const n = (F.pin || "").length;
-  return `<div class="center mt2"><div style="font-size:40px">🔒</div><h2>${F.setPin ? (F.pin1 ? "PIN'i tekrar gir" : "Yeni PIN belirle") : "Özgürlük kilitli"}</h2>
-    <div class="row" style="justify-content:center;gap:12px;margin:18px 0">${[0, 1, 2, 3].map((i) => `<i style="width:16px;height:16px;display:block;border:2px solid var(--ink);background:${i < n ? "var(--ink)" : "transparent"}"></i>`).join("")}</div></div>
+  const n = (F.pin || "").length, L = pinLen();
+  return `<div class="center mt2"><div style="font-size:40px">🔒</div><h2>${F.setPin ? (F.pin1 ? "PIN'i tekrar gir" : "Yeni 6 haneli PIN belirle") : "Özgürlük kilitli"}</h2>
+    ${F.setPin && !F.pin1 ? `<p class="small muted" style="margin:0 12px">Bu PIN hem ekranı kilitler hem de Özgürlük kayıtlarını buluta gitmeden önce telefonunda şifreler. Unutursan bulut kopyası açılamaz; doğum tarihi gibi tahmin edilebilir bir şey seçme.</p>` : ""}
+    ${!F.setPin && S.freeEnc ? `<p class="small muted" style="margin:0 12px">Kayıtların bulutta şifreli. Açmak için PIN'ini gir.</p>` : ""}
+    <div class="row" style="justify-content:center;gap:12px;margin:18px 0">${Array.from({ length: L }, (_, i) => i).map((i) => `<i style="width:16px;height:16px;display:block;border:2px solid var(--ink);background:${i < n ? "var(--ink)" : "transparent"}"></i>`).join("")}</div></div>
     <div class="pinpad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, "", 0, "⌫"].map((d) => d === "" ? "<span></span>" : `<button data-a="pin" data-v="${d}">${d}</button>`).join("")}</div>
     ${F.setPin ? `<button class="btn ghost block mt" data-a="close-sheet">Vazgeç</button>` : ""}`;
 }
@@ -1336,7 +1369,7 @@ function freeSettingsForm() {
 
 function renderFreedom() {
   const fr = freeEnsure(), today = dkey();
-  if (fr.pinHash && !UI.freeUnlocked) return `<div class="card mt center" style="padding:28px 16px"><div style="font-size:40px">🔒</div><b class="px-font" style="font-size:17px">Bu bölüm kilitli</b><p class="small muted">PIN'inle aç.</p><button class="btn mt" data-a="pin-open">Kilidi aç</button></div>`;
+  if ((fr.pinHash || S.freeEnc) && !UI.freeUnlocked) return `<div class="card mt center" style="padding:28px 16px"><div style="font-size:40px">🔒</div><b class="px-font" style="font-size:17px">Bu bölüm kilitli</b><p class="small muted">PIN'inle aç.</p><button class="btn mt" data-a="pin-open">Kilidi aç</button></div>`;
   if (!freeOn()) return `<div class="card mt center" style="padding:24px 16px"><div style="font-size:44px">🕊️</div><h2 class="mt">Özgürlük</h2>
     <p class="small muted">Uzaklaşmak istediğin alışkanlıkları burada takip edersin. Kayma cezalandırılmaz; dürüst giriş ve dayandığın her istek XP kazandırır.</p>
     <button class="btn mt" data-a="free-settings">Takipçileri seç</button></div>`;
@@ -1540,7 +1573,7 @@ function renderToday() {
   </div>`,
     roomMini: `<div class="card row mt" style="gap:12px"><div class="grow"><div class="row between"><span class="title-badge">LV ${li.level} · ${titleOf(li.level)}</span><span class="tiny muted">${li.into}/${li.need} XP</span></div>${xpBlocks(li.pct)}<div class="tiny muted">Seri ${st.total} · Altın ${S.gold}${S.me?.penalty ? "" : ` · Kalkan ${S.shields}`}</div></div></div>`,
     report: reportCard(), focusweek: focusOfWeek(), pet: petAdoptCard(), nudge, sleep: sleepCard(), ibadet: ibadetCard(), focus: focusCard,
-    goalsug: goalSuggestCard(), barrier: barNudgeCard(), meds: medsCard(), workout: workoutCard, free: freeEnsure() && freeCheckinCard(), school: todaySchool(),
+    goalsug: goalSuggestCard(), barrier: barNudgeCard(), meds: medsCard(), workout: workoutCard, free: !S.freeEnc && freeEnsure() && freeCheckinCard(), school: todaySchool(),
     life: lifeAlertsCard(), energy: energyCard(), challenge: challengeCard(),
     plan: `${planSection()}
   ${ds.s ? `<div class="row between tiny muted" style="margin:10px 2px 4px"><span>Bugün</span><b class="${doneCount === ds.s ? "green" : ""}">${doneCount}/${ds.s}</b></div><div class="daybar" style="margin:0 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}`,
@@ -1906,7 +1939,7 @@ function projForm() {
   const isEdit = !!F.id;
   return `<div class="row between"><h2>${isEdit ? "Projeyi düzenle" : "Yeni proje"}</h2><button class="icon-btn" data-a="${isEdit ? "proj-back" : "close-sheet"}">✕</button></div>
   <label class="f"><span>Proje adı</span>${inp("name", "text", "Örn: Çiğdem EP")}</label>
-  ${isEdit ? "" : `<label class="f"><span>Tür (aşamaları belirler)</span><div class="seg grid4">${Object.entries(PTYPES).map(([k, t]) => `<button data-a="ptype" data-v="${k}" class="${F.type === k ? "on" : ""}">${t.icon} ${t.label}</button>`).join("")}</div></label>
+  ${isEdit ? "" : `<label class="f"><span>Tür (aşamaları belirler)</span><div class="seg grid4" style="grid-template-columns:repeat(2,1fr)">${Object.entries(PTYPES).map(([k, t]) => `<button data-a="ptype" data-v="${k}" class="${F.type === k ? "on" : ""}">${t.icon} ${t.label}</button>`).join("")}</div></label>
     <p class="tiny muted" style="margin:-4px 0 8px">Aşamalar: ${PTYPES[F.type].stages.join(" → ")}</p>`}
   <label class="f"><span>İkon</span>${iconGrid("icon", PICONS, F.icon)}</label>
   <label class="f"><span>Hedef (isteğe bağlı)</span>${inp("goal", "text", "Örn: Mart'ta yayınlamak")}</label>
@@ -1919,10 +1952,10 @@ function projForm() {
 function itemForm() {
   const p = projById(F.pid), T = PTYPES[p.type];
   return `<div class="row between"><h2>${F.iid ? T.item : "Yeni " + T.item.toLowerCase()}</h2><button class="icon-btn" data-a="proj-back">✕</button></div>
-  <label class="f"><span>Ad</span>${inp("title", "text", p.type === "muzik" ? "Parça adı" : "")}</label>
+  <label class="f"><span>Ad</span>${inp("title", "text", { muzik: "Parça adı", sponsor: "Firma adı", basvuru: "Örn: Anadolu Efes Project Future", produksiyon: "Örn: 2. perde provası" }[p.type] || "")}</label>
   <label class="f"><span>Aşama</span><div class="seg grid4">${T.stages.map((s, i) => `<button data-a="seg" data-k="stage" data-v="${i}" class="${+F.stage === i ? "on" : ""}">${s}</button>`).join("")}</div></label>
   <label class="f"><span>Son tarih (isteğe bağlı)</span>${inp("due", "date")}</label>
-  <label class="f"><span>Not</span>${inp("note", "text", p.type === "muzik" ? "Örn: nakarat yeniden yazılacak" : "")}</label>
+  <label class="f"><span>Not</span>${inp("note", "text", { muzik: "Örn: nakarat yeniden yazılacak", sponsor: "Örn: 12 Oca e-posta attım, kişi: pazarlama", basvuru: "Örn: CV + niyet mektubu, link", produksiyon: "Örn: ışık geçişi oturmadı" }[p.type] || "")}</label>
   <button class="btn block mt2" data-a="item-save">Kaydet</button>
   ${F.iid ? `<button class="btn danger block mt" data-a="item-del">Sil</button>` : ""}<div style="height:12px"></div>`;
 }
@@ -2875,8 +2908,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.28";
+const APP_VERSION = "2.29";
 const CHANGELOG = [
+  { v: "2.29", t: "Gizlilik ve okunabilirlik", items: ["🔐 Özgürlük'te PIN koyarsan kayıtların buluta gitmeden önce telefonunda <b>şifrelenir</b>; yeni PIN'ler 6 haneli", "📨 Yeni proje türleri: <b>Başvurular</b>, <b>Prodüksiyon / Tiyatro</b>, <b>Sponsorluk</b>", "🔤 Ayarlar → Yazı tipi: <b>Okunaklı</b> (küçük yazılar normal yazı tipiyle)", "Ekran okuyucu (VoiceOver) etiketleri"] },
   { v: "2.28", t: "Meydan okumalar ve enerji", items: ["🏆 Her hafta sana göre seçilen 3 <b>meydan okuma</b> (Pazartesi Bugün'de, ilerleme raporda)", "⚡ Günde 3 kez tek dokunuşla <b>enerji</b>: 10 kayıttan sonra planlayıcı zor işleri senin gerçek enerjik saatlerine koyar", "⚖️ XP dengesi: ilaç, kayıt, fatura, evcil hayvan gibi küçük ödüllerin günlük tavanı var; asıl XP görevlerden gelir"] },
   { v: "2.27", t: "Ödevler ve yeni dönem", items: ["📝 <b>Ödev ve teslimler</b>: teslim tarihi + hangi gün çalışacağın; Bugün'e görev olarak gelir (Plan → Okul)", "🎒 <b>Yeni döneme geç</b>: dönemi arşivler, harf notlarını AGNO'na ekler, yeni dönemi başlatır", "Geçmiş dönemlerin notları ve devam oranları arşivde"] },
   { v: "2.26", t: "Bildirim merkezi", items: ["🔔 Her bildirim türünü ayrı ayrı aç/kapa (Ben → Bildirimler → Ayarlar)", "🤫 Sessiz saatler ve günlük bildirim sınırı (ilaç hatırlatmaları hep gelir)"] },
@@ -3270,6 +3304,8 @@ function settingsForm() {
   return `<h2>Ayarlar</h2>
   <label class="f"><span>Adın</span>${inp("name")}</label>
   <label class="f"><span>Tema</span>${seg("theme", [["auto", "Otomatik"], ["light", "Gündüz"], ["dark", "Gece"]], F.theme)}</label>
+  <label class="f"><span>Yazı tipi</span>${seg("font", [["pixel", "Piksel"], ["readable", "Okunaklı"]], F.font || "pixel")}</label>
+  <p class="tiny muted" style="margin-top:-6px">Okunaklı: başlıklar piksel kalır, butonlar ve küçük yazılar normal yazı tipiyle gösterilir.</p>
   <div class="note mt">Otomatikte <b>${esc(S.prefs.place || "konumun")}</b> için gün doğumunda (${sunText(S.prefs).rise}) gündüz temasına, gün batımında (${sunText(S.prefs).set}) gece temasına geçer.
   <div class="mt" style="margin-top:8px"><button class="btn sm ghost" data-a="geo">Konumumu kullan</button></div></div>
   <button class="btn block mt" data-a="save-settings">Kaydet</button>
@@ -3647,9 +3683,10 @@ const A = {
   },
   "cloud-sync": () => { pull().then(() => toast(cloud.error ? "⚠️ " + cloud.error : "☁️ Senkronize edildi")); },
   "cloud-out": async () => { if (confirm("Buluttan çıkış yapılsın mı? Veriler bu telefonda kalır.")) { await signOut(); render(); } },
-  settings: () => { F = { name: S.profile.name, theme: S.prefs.theme }; openSheet(settingsForm); },
+  settings: () => { F = { name: S.profile.name, theme: S.prefs.theme, font: S.prefs.font || "pixel" }; openSheet(settingsForm); },
   "save-settings": () => {
     S.profile.name = String(F.name || "").trim() || S.profile.name;
+    S.prefs.font = F.font || "pixel";
     S.prefs.theme = F.theme || "auto";
     save(); applyTheme(S.prefs); closeSheet(); render();
   },
@@ -3808,19 +3845,26 @@ const A = {
   },
   "pin-set": () => { F = { setPin: true, pin: "", pin1: null }; openSheet(freePinView); },
   "pin-open": () => { F = { setPin: false, pin: "" }; openSheet(freePinView); },
-  "pin-off": () => { if (confirm("PIN kilidi kaldırılsın mı?")) { S.free.pinHash = null; save(); rerenderSheet(); } },
+  "pin-off": () => { if (confirm("PIN kilidi kaldırılsın mı? Kayıtların bundan sonra buluta şifresiz gider.")) { S.free.pinHash = null; S.free.pinLen = null; forgetKey(); save(); rerenderSheet(); } },
   "free-lock": () => { UI.freeUnlocked = false; render(); },
   pin: async (el) => {
     const d = el.dataset.v;
-    F.pin = d === "⌫" ? (F.pin || "").slice(0, -1) : ((F.pin || "") + d).slice(0, 4);
+    const L = pinLen();
+    F.pin = d === "⌫" ? (F.pin || "").slice(0, -1) : ((F.pin || "") + d).slice(0, L);
     rerenderSheet();
-    if (F.pin.length < 4) return;
+    if (F.pin.length < L) return;
     if (F.setPin) {
       if (!F.pin1) { F.pin1 = F.pin; F.pin = ""; rerenderSheet(); return; }
       if (F.pin1 !== F.pin) { toast("PIN'ler eşleşmedi, tekrar dene"); F.pin1 = null; F.pin = ""; rerenderSheet(); return; }
-      S.free.pinHash = await hashPin(F.pin); UI.freeUnlocked = true; save(); closeSheet(); render(); toast("🔒 PIN kilidi açıldı");
+      S.free.pinHash = await hashPin(F.pin); S.free.pinLen = 6; S.free.encSalt = newSalt(); await vaultSetPin(F.pin);
+      UI.freeUnlocked = true; save(); closeSheet(); render(); toast("🔒 PIN kondu, kayıtların artık şifreli yedekleniyor");
+    } else if (S.freeEnc) {
+      try {
+        const key = await deriveKey(F.pin, S.freeEnc.salt), plain = await unseal(S.freeEnc, key);
+        await remember(key, S.freeEnc.salt); S.free = plain; delete S.freeEnc; UI.freeUnlocked = true; saveLocal(); closeSheet(); render(); toast("🔓 Kayıtların açıldı");
+      } catch { toast("Yanlış PIN"); F.pin = ""; rerenderSheet(); }
     } else {
-      if ((await hashPin(F.pin)) === S.free.pinHash) { UI.freeUnlocked = true; closeSheet(); render(); }
+      if ((await hashPin(F.pin)) === S.free.pinHash) { if (!(await loadKey())) { await vaultSetPin(F.pin); save(); } UI.freeUnlocked = true; closeSheet(); render(); }
       else { toast("Yanlış PIN"); F.pin = ""; rerenderSheet(); }
     }
   },
@@ -4663,7 +4707,7 @@ $("#tabbar").innerHTML = [
   ["today", "home", "Bugün"], ["tasks", "cal", "Plan"], null, ["fit", "dumb", "Gelişim"], ["me", "user", "Ben"],
 ].map((t) => t ? `<button data-tab="${t[0]}">${icon(t[1], "currentColor", 3)}<span>${t[2]}</span></button>`
   : `<button class="plus" data-a="quick" aria-label="Hızlı ekle">${icon("plus", "currentColor", 3)}</button>`).join("");
-initCloud({ get: () => S, apply: applyRemote, persist: saveLocal, onChange: () => {
+initCloud({ get: () => S, apply: applyRemote, persist: saveLocal, outbound: vaultOut, inbound: vaultIn, onChange: () => {
   if (cloud.user && !S.prefs.cloudSeen) { S.prefs.cloudSeen = 1; save(); }
   if (!cloud.user && cloud.ready && S.prefs.cloudSeen) { S.prefs.cloudSeen = 0; save(); }
   pullInbox();

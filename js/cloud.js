@@ -77,6 +77,7 @@ export async function pull() {
       return;
     }
     const remoteMs = Date.parse(data.updated_at);
+    if (H.inbound) data.data = await H.inbound(data.data);
     const firstTimeHere = local.meta?.syncedUser !== cloud.user.id;
     if (firstTimeHere && local.onboarded && remoteMs !== localMs) {
       const useCloud = confirm(
@@ -120,9 +121,10 @@ export async function push() {
   if (!st.onboarded) return;
   try {
     st.meta.syncedUser = cloud.user.id;
+    const body = H.outbound ? await H.outbound(st) : st;
     const { error } = await sb.from("user_state").upsert({
       user_id: cloud.user.id,
-      data: st,
+      data: body,
       updated_at: new Date(st.meta.updatedAt || Date.now()).toISOString(),
     });
     if (error) throw error;
@@ -166,7 +168,7 @@ export async function backupIfDue(st, force = false) {
   if (!force && Date.now() - last < 7 * 864e5) return false;
   const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   try {
-    const { error } = await sb.from("user_backups").upsert({ user_id: cloud.user.id, day, data: st });
+    const { error } = await sb.from("user_backups").upsert({ user_id: cloud.user.id, day, data: H.outbound ? await H.outbound(st) : st });
     if (error) throw error;
     st.meta.backupAt = Date.now(); H.persist?.();
     const { data } = await sb.from("user_backups").select("day").eq("user_id", cloud.user.id).order("day", { ascending: false });
@@ -190,5 +192,5 @@ export async function listBackups() {
 export async function fetchBackup(day) {
   const { data, error } = await sb.from("user_backups").select("data").eq("user_id", cloud.user.id).eq("day", day).maybeSingle();
   if (error) throw new Error(tr(error.message));
-  return data?.data || null;
+  return data?.data ? (H.inbound ? await H.inbound(data.data) : data.data) : null;
 }

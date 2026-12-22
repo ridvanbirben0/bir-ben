@@ -3,9 +3,12 @@ export const PTYPES = {
   muzik: { label: "Müzik / EP", icon: "🎵", item: "Parça", items: "Parçalar", stages: ["Fikir", "Beat", "Yazım", "Kayıt", "Mix", "Master", "Bitti"] },
   yazilim: { label: "Yazılım", icon: "💻", item: "Özellik", items: "Özellikler", stages: ["Fikir", "Yapılacak", "Yapılıyor", "Test", "Bitti"] },
   topluluk: { label: "Topluluk / Kulüp", icon: "🤝", item: "Görev", items: "Görevler", stages: ["Yapılacak", "Yapılıyor", "Bitti"] },
-  genel: { label: "Genel", icon: "📌", item: "Adım", items: "Adımlar", stages: ["Yapılacak", "Yapılıyor", "Bitti"] },
+  basvuru: { label: "Başvurular (staj, burs)", icon: "📨", item: "Başvuru", items: "Başvurular", stages: ["Araştır", "Belgeler", "Gönderildi", "Görüşme", "Sonuç"] },
+  produksiyon: { label: "Prodüksiyon / Tiyatro", icon: "🎭", item: "Sahne / iş", items: "Sahneler ve işler", stages: ["Planlandı", "Provada", "Oturdu", "Hazır"] },
+  sponsor: { label: "Sponsorluk", icon: "🤝", item: "Firma", items: "Firmalar", stages: ["Listede", "İlk temas", "Görüşme", "Teklif", "Anlaştık"] },
+    genel: { label: "Genel", icon: "📌", item: "Adım", items: "Adımlar", stages: ["Yapılacak", "Yapılıyor", "Bitti"] },
 };
-export const PICONS = ["🎵", "🎤", "💻", "📱", "🏪", "📝", "🤝", "🎨", "📷", "🎬", "🔧", "🤖", "📚", "🌱", "🚀", "📌"];
+export const PICONS = ["📨", "🎭", "🎵", "🎤", "💻", "📱", "🏪", "📝", "🤝", "🎨", "📷", "🎬", "🔧", "🤖", "📚", "🌱", "🚀", "📌"];
 export const PSTATUS = { aktif: "Aktif", beklemede: "Beklemede", bitti: "Tamamlandı" };
 
 export const freshProjects = () => ({ list: [], wishes: [], presetDone: false });
