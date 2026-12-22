@@ -85,6 +85,8 @@ const STARTERS = [
   { title: "Odayı / masayı topla", icon: "🧹", cat: "kisisel", diff: 1 },
 ];
 const BADGES = [
+  { id: "ch1", e: "🏆", n: "İlk Meydan Okuma", test: (s) => (s.stats.challenges || 0) >= 1 },
+  { id: "ch10", e: "👑", n: "10 Meydan Okuma", test: (s) => (s.stats.challenges || 0) >= 10 },
   { id: "first_task", e: "👣", n: "İlk Adım", test: (s) => s.stats.tasksDone >= 1 },
   { id: "streak3", e: "🔥", n: "3 Gün Seri", test: (s) => s.stats.bestStreak >= 3 },
   { id: "streak7", e: "⚡", n: "7 Gün Seri", test: (s) => s.stats.bestStreak >= 7 },
@@ -312,7 +314,15 @@ function rollover() {
 }
 
 /* ---------------- Ödül verme ---------------- */
-function grant(xp, gold, label) {
+const LOG_CAP = 40; // küçük kayıt ödüllerinin günlük XP tavanı
+function grant(xp, gold, label, kind) {
+  if (kind === "log") {
+    S.logXp ||= {}; const k0 = dkey(), used = S.logXp[k0] || 0;
+    const ok = Math.max(0, Math.min(xp, LOG_CAP - used));
+    S.logXp = { [k0]: used + ok };
+    if (ok < xp) { gold = ok ? gold : 0; label = (label ? label + " · " : "") + "günlük kayıt tavanı"; }
+    xp = ok;
+  }
   const before = levelInfo(S.xp).level;
   S.xp += xp;
   S.xpDay ||= {}; S.xpDay[dkey()] = (S.xpDay[dkey()] || 0) + xp;
@@ -902,6 +912,71 @@ function attWarnings() {
   return risky.map(({ c, L }) => `<div class="card mt" style="border-color:var(--warn)"><div class="label" style="color:var(--warn)">Devam uyarısı</div>
     <b class="px-font" style="font-size:16px">${esc(c.name)} · ${L.pctTxt}</b><p class="small" style="margin:6px 0 0">${L.a.canMiss < 0 ? `Kalan derslerin hepsine girsen bile %${Math.round(L.a.min * 100)} altında kalıyorsun. Hocanla ya da danışmanınla konuş.` : L.a.canMiss === 0 ? "Dönem sonuna kadar <b>hiçbir</b> saati kaçırmaman lazım." : `Dönem sonuna kadar en fazla <b>${L.a.canMiss} saat</b> kaçırabilirsin.`}</p></div>`).join("");
 }
+/* ----- Haftalık meydan okumalar ----- */
+const CH_TEMPLATES = [
+  { id: "won5", t: "5 gün planının %60'ını bitir", ic: "✅", xp: 80, ok: () => true, val: (w) => w.won, target: 5 },
+  { id: "perfect2", t: "2 kusursuz gün yap", ic: "💯", xp: 80, ok: () => true, val: (w) => w.perfect, target: 2 },
+  { id: "focus180", t: "Toplam 3 saat odak modu", ic: "🎧", xp: 70, ok: () => true, val: (w) => w.focus, target: 180, unit: "dk" },
+  { id: "work3", t: "3 antrenman tamamla", ic: "🏋️", xp: 80, ok: () => !!S.fitness.program, val: (w) => w.workouts, target: 3 },
+  { id: "km10", t: "Haftada 10 km koş", ic: "🏃", xp: 80, ok: () => (S.fitness.runs || []).length > 0, val: (w) => Math.floor(w.km), target: 10, unit: "km" },
+  { id: "sleep4", t: "4 gece en az 7 saat uyu", ic: "🌙", xp: 70, ok: () => !!S.health, val: (w) => w.sleep7, target: 4 },
+  { id: "topics8", t: "8 konu çalış ya da tekrar et", ic: "📗", xp: 90, ok: () => studyExams().some((e) => e.topics?.length), val: (w) => w.topics, target: 8 },
+  { id: "class100", t: "Bu hafta hiç ders kaçırma", ic: "📚", xp: 70, ok: () => S.school.courses.some((c) => c.attend !== false) && !!S.school.term.start && dkey() <= (S.school.term.end || "9999"), val: (w) => (w.missed ? 0 : w.went), target: 1, final: true },
+  { id: "proj240", t: "Projelerine 4 saat ver", ic: "🎛", xp: 80, ok: () => (S.projects?.list || []).some((p) => p.status !== "bitti"), val: (w) => w.projMin, target: 240, unit: "dk" },
+];
+function chWeek(ws) {
+  const r = weekData(ws), days = Array.from({ length: 7 }, (_, i) => addDaysK(ws, i));
+  let topics = 0; for (const [key, L] of Object.entries(S.studyLog || {})) if (days.includes(key.split("|")[0])) topics += L.learn.length + L.review.length;
+  const sleep7 = S.health ? days.map((k) => S.health.sleep.log[k]).filter((e) => e && sleepMin(e) >= 420).length : 0;
+  return { won: r.won, perfect: r.perfect ?? days.filter((k) => S.stats.perfectDates[k]).length, workouts: r.workouts, km: r.km, went: r.went, missed: r.missed,
+    focus: days.reduce((a, k) => a + (S.focusDay?.[k] || 0), 0), topics, sleep7, projMin: (r.proj || []).reduce((a, p) => a + (p.min || 0), 0) };
+}
+function challenges() {
+  const ws = weekStartOf(dkey());
+  S.challenges ||= {};
+  if (!S.challenges[ws]) {
+    const pool = CH_TEMPLATES.filter((c) => c.ok());
+    const seed = parseKey(ws).getTime() / 864e5;
+    const pick = [pool.find((c) => c.id === "won5")];
+    const rest = pool.filter((c) => c.id !== "won5" && c.id !== "perfect2").sort((a, b) => ((a.id.length * 7 + seed) % 11) - ((b.id.length * 7 + seed) % 11));
+    pick.push(...rest.slice(0, 2));
+    S.challenges = { [ws]: pick.map((c) => ({ id: c.id, claimed: 0 })) };
+    saveLocal();
+  }
+  const w = chWeek(ws);
+  return S.challenges[ws].map((x) => { const tpl = CH_TEMPLATES.find((c) => c.id === x.id); if (!tpl) return null; const v = tpl.val(w) || 0; return { ...tpl, ws, claimed: x.claimed, v: Math.min(v, tpl.target), done: v >= tpl.target }; }).filter(Boolean);
+}
+function challengeCard(full = false) {
+  const list = challenges(); if (!list.length) return "";
+  const ready = list.filter((c) => c.done && !c.claimed);
+  if (!full && !ready.length && new Date().getDay() !== 1) return "";
+  return `<div class="section-title"><h2>🏆 Haftalık meydan okuma</h2><span class="tiny muted">${list.filter((c) => c.claimed).length}/${list.length}</span></div>
+  ${list.map((c) => `<div class="card row" style="gap:12px;padding:12px"><span style="font-size:22px">${c.ic}</span><div class="grow"><b>${c.t}</b>
+    <div class="progress-mini mt"><div style="width:${Math.round((c.v / c.target) * 100)}%"></div></div><div class="tiny muted">${c.v}${c.unit ? " " + c.unit : ""} / ${c.target}${c.unit ? " " + c.unit : ""} · +${c.xp} XP</div></div>
+    ${c.claimed ? `<span class="pill green">✓</span>` : c.done ? `<button class="btn sm gold" data-a="ch-claim" data-id="${c.id}">Al</button>` : ""}</div>`).join("")}`;
+}
+/* ----- Enerji kaydı ----- */
+const EN_LEVELS = [["1", "🪫"], ["2", "😮‍💨"], ["3", "😐"], ["4", "🙂"], ["5", "⚡"]];
+const energySlot = (h = new Date().getHours()) => (h >= 8 && h < 12 ? "sabah" : h >= 13 && h < 17 ? "oglen" : h >= 18 && h < 23 ? "aksam" : null);
+function energyCard() {
+  if (S.prefs.energyAsk === false) return "";
+  const slot = energySlot(); if (!slot) return "";
+  const k = dkey(); if (S.energy?.[k]?.[slot]) return "";
+  return `<div class="card row mt" style="gap:10px;padding:12px"><div class="grow"><b class="small">Enerjin şu an nasıl?</b><div class="tiny muted">Planlayıcı zor işleri senin gerçek enerji saatlerine koymayı öğrenir</div></div></div>
+  <div class="seg mt" style="grid-template-columns:repeat(5,1fr);margin-top:-6px">${EN_LEVELS.map(([v, e]) => `<button data-a="energy" data-v="${v}" aria-label="Enerji ${v}" style="font-size:20px">${e}</button>`).join("")}</div>`;
+}
+function learnedPeak() {
+  const E = S.energy || {}, by = {};
+  for (const day of Object.values(E)) for (const [, x] of Object.entries(day)) { if (!x?.h && x?.h !== 0) continue; const b = Math.floor(x.h / 3) * 3; (by[b] ||= []).push(x.v); }
+  const n = Object.values(by).reduce((a, l) => a + l.length, 0);
+  if (n < 10) return null;
+  const best = Object.entries(by).filter(([, l]) => l.length >= 3).map(([b, l]) => [+b, l.reduce((a, v) => a + v, 0) / l.length]).sort((a, b) => b[1] - a[1])[0];
+  return best ? { from: best[0], to: best[0] + 3, avg: Math.round(best[1] * 10) / 10, n } : null;
+}
+function energyInsight() {
+  const p = learnedPeak(); if (!p) return (S.energy && Object.keys(S.energy).length) ? `<div class="section-title"><h2>Enerji saatlerin</h2></div><div class="card small muted">${Object.values(S.energy).reduce((a, d) => a + Object.keys(d).length, 0)}/10 kayıt. 10 kayıttan sonra en verimli saatlerini çıkarıp planlayıcıya söyleyeceğim.</div>` : "";
+  return `<div class="section-title"><h2>Enerji saatlerin</h2></div><div class="card small">En enerjik olduğun aralık <b>${String(p.from).padStart(2, "0")}:00–${String(p.to).padStart(2, "0")}:00</b> (ort. ${p.avg}/5, ${p.n} kayıt). Planlayıcı zor işleri buraya koyuyor.</div>`;
+}
 /* ----- Ödevler / teslimler ----- */
 const hwTasks = () => S.tasks.filter((t) => t.hwCourse && !t.deletedAt);
 function hwSection() {
@@ -1365,7 +1440,9 @@ const TODAY_BLOCKS = [
   ["sleep", "🌙 Uyku", "Uyku girişi ve yatma vakti"],
   ["school", "📚 Okul ve final modu", "Bugünkü dersler, sınavlar"],
   ["meds", "💊 İlaçlar", "İlaç takibi açıksa"],
+  ["energy", "⚡ Enerji sorusu", "Günde 3 kez tek dokunuş"],
   ["plan", "✅ Bugünün planı", "Görevlerin (gizlenemez)"],
+  ["challenge", "🏆 Haftalık meydan okuma", "Pazartesi ve ödül hazırken"],
   ["ibadet", "🕌 İbadet", "İbadet açıksa vakitler"],
   ["goalsug", "🎯 Hedef önerisi", "Bugüne eklenecek hedef adımı"],
   ["barrier", "🧩 Engel hatırlatması", "Eğer–o zaman planların"],
@@ -1400,6 +1477,7 @@ function layoutView() {
   const L = layoutOf(), meta = Object.fromEntries(TODAY_BLOCKS.map((b) => [b[0], b]));
   return `<div class="row between"><h2>Bugün düzeni</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
   <p class="small muted">Kartları sırala. <b>Göster</b>: her zaman yerinde. <b>Katla</b>: en alttaki "Diğer kartlar" kutusuna girer. <b>Gizle</b>: hiç görünme. Çoğu kart zaten sadece gerektiğinde çıkar.</p>
+  <div class="card row between"><div><b>Enerji sorusu</b><div class="tiny muted">Sabah, öğlen, akşam tek dokunuş; zor işler enerjik saatlerine konur</div></div>${togBtn("energy-ask", S.prefs.energyAsk !== false)}</div>
   <div class="card row between"><div><b>Görev bitince süre sor</b><div class="tiny muted">Planlayıcı tahminlerini gerçek sürelere göre düzeltir</div></div>${togBtn("dur-ask", S.prefs.askDur !== false)}</div>
   <div class="card row between"><div><b>Küçük karakter kartı</b><div class="tiny muted">Odayı gizler, sadece level ve XP çubuğu kalır</div></div>${togBtn("layout-mini", L.mini)}</div>
   ${L.order.map((id, i) => { const b = meta[id], m = id === "plan" ? "show" : L.mode[id] || "show"; return `<div class="card" style="padding:12px"><div class="row" style="gap:8px"><div class="grow"><b>${b[1]}</b><div class="tiny muted">${b[2]}</div></div>
@@ -1463,7 +1541,7 @@ function renderToday() {
     roomMini: `<div class="card row mt" style="gap:12px"><div class="grow"><div class="row between"><span class="title-badge">LV ${li.level} · ${titleOf(li.level)}</span><span class="tiny muted">${li.into}/${li.need} XP</span></div>${xpBlocks(li.pct)}<div class="tiny muted">Seri ${st.total} · Altın ${S.gold}${S.me?.penalty ? "" : ` · Kalkan ${S.shields}`}</div></div></div>`,
     report: reportCard(), focusweek: focusOfWeek(), pet: petAdoptCard(), nudge, sleep: sleepCard(), ibadet: ibadetCard(), focus: focusCard,
     goalsug: goalSuggestCard(), barrier: barNudgeCard(), meds: medsCard(), workout: workoutCard, free: freeEnsure() && freeCheckinCard(), school: todaySchool(),
-    life: lifeAlertsCard(),
+    life: lifeAlertsCard(), energy: energyCard(), challenge: challengeCard(),
     plan: `${planSection()}
   ${ds.s ? `<div class="row between tiny muted" style="margin:10px 2px 4px"><span>Bugün</span><b class="${doneCount === ds.s ? "green" : ""}">${doneCount}/${ds.s}</b></div><div class="daybar" style="margin:0 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}`,
     chores: (() => { const due = S.chores.filter((c) => choreState(c).status !== "ok"); return due.length ? `<div class="section-title"><h2>Sorumluluklar</h2><span class="small muted">${due.length}</span></div>${due.map((c) => choreRow(c, true)).join("")}` : ""; })(),
@@ -1873,7 +1951,7 @@ const moneyInp = (k, ph = "0") => `<input type="text" inputmode="decimal" data-i
 function walletLogXp() {
   const w = S.wallet, k = dkey();
   if (w.logXp[k]) return false;
-  w.logXp[k] = 5; addStat("duzen", 5); grant(5, 2, "Kayıt tuttun");
+  w.logXp[k] = 5; addStat("duzen", 5); grant(5, 2, "Kayıt tuttun", "log");
   return true;
 }
 function renderWallet() {
@@ -2152,7 +2230,7 @@ function renderReport() {
     ${r.spent ? row("💸", "Harcama", money(r.spent.total), delta(Math.round(r.spent.total), prev.spent ? Math.round(prev.spent.total) : null, (x) => money(x), -1)) : ""}
   </ul>
   ${r.spent?.top ? `<p class="tiny muted" style="margin:8px 0 0">En çok: ${EXP_CATS[r.spent.top[0]] || r.spent.top[0]} · ${money(r.spent.top[1])}</p>` : ""}</div>
-  ${thisWeek ? durInsight() : ""}
+  ${thisWeek ? challengeCard(true) : ""}${durInsight()}${energyInsight()}
   ${r.proj.length ? `<div class="section-title"><h2>Projeler</h2></div><div class="card"><ul class="list-plain">${r.proj.map((p) => row(p.icon, esc(p.name), hText(p.min))).join("")}</ul></div>` : ""}
   <div class="section-title"><h2>Haftanı değerlendir</h2>${rv.done ? `<span class="pill green">+20 XP alındı</span>` : `<span class="xp-tag">+20 XP</span>`}</div>
   <div class="card stack">
@@ -2378,7 +2456,7 @@ function todayPlan() {
     sorted = [...sorted].sort((a, b) => pos(a.t.id) - pos(b.t.id));
     sorted.forEach((x) => { if (mo.includes(x.t.id)) x.reasons.unshift({ ic: "✋", txt: "Sırayı sen belirledin" }); });
   }
-  const pk = PEAK_WINDOWS[S.me?.peak] || null;
+  const lp = learnedPeak(), pk = lp ? [lp.from, lp.to] : PEAK_WINDOWS[S.me?.peak] || null;
   const day = buildDay(sorted, { busy: dayBusy(k), ...dayWindow(k), peak: pk ? [pk[0] * 60, pk[1] * 60] : null });
   _plan = { stamp, sorted, day };
   return _plan;
@@ -2797,8 +2875,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.27";
+const APP_VERSION = "2.28";
 const CHANGELOG = [
+  { v: "2.28", t: "Meydan okumalar ve enerji", items: ["🏆 Her hafta sana göre seçilen 3 <b>meydan okuma</b> (Pazartesi Bugün'de, ilerleme raporda)", "⚡ Günde 3 kez tek dokunuşla <b>enerji</b>: 10 kayıttan sonra planlayıcı zor işleri senin gerçek enerjik saatlerine koyar", "⚖️ XP dengesi: ilaç, kayıt, fatura, evcil hayvan gibi küçük ödüllerin günlük tavanı var; asıl XP görevlerden gelir"] },
   { v: "2.27", t: "Ödevler ve yeni dönem", items: ["📝 <b>Ödev ve teslimler</b>: teslim tarihi + hangi gün çalışacağın; Bugün'e görev olarak gelir (Plan → Okul)", "🎒 <b>Yeni döneme geç</b>: dönemi arşivler, harf notlarını AGNO'na ekler, yeni dönemi başlatır", "Geçmiş dönemlerin notları ve devam oranları arşivde"] },
   { v: "2.26", t: "Bildirim merkezi", items: ["🔔 Her bildirim türünü ayrı ayrı aç/kapa (Ben → Bildirimler → Ayarlar)", "🤫 Sessiz saatler ve günlük bildirim sınırı (ilaç hatırlatmaları hep gelir)"] },
   { v: "2.25", t: "Gerçek süreler", items: ["⏱ Görevi bitirince <b>ne kadar sürdü?</b> diye sorar (tek dokunuş)", "Planlayıcı tahminlerini senin gerçek sürelerine göre düzeltir; Neden? ekranında görürsün", "Haftalık raporda tahmin isabetin", "İstemezsen: Bugün ekranını düzenle → Görev bitince süre sor"] },
@@ -3319,6 +3398,7 @@ const A = {
     S.focus = null;
     S.stats.focusSessions++;
     S.stats.focusMin += m;
+    S.focusDay ||= {}; S.focusDay[dkey()] = (S.focusDay[dkey()] || 0) + m;
     addStat("odak", focusXp(m));
     grant(focusXp(m), Math.ceil(focusXp(m) / 2), "Odak");
     confetti();
@@ -3665,7 +3745,7 @@ const A = {
     if (h.medLog[k][key]) {
       delete h.medLog[k][key]; S.xp = Math.max(0, S.xp - 5); addStat("beden", -5); save();
     } else {
-      h.medLog[k][key] = Date.now(); addStat("beden", 5); grant(5, 1, "İlaç");
+      h.medLog[k][key] = Date.now(); addStat("beden", 5); grant(5, 1, "İlaç", "log");
     }
     render();
   },
@@ -3778,7 +3858,7 @@ const A = {
     if (v === "birak") {
       if (!confirm(`"${b.title}" listeden çıkarılsın mı? Bu da bir karar; artık kafanda yer kaplamaz.`)) return;
       b.status = "birakildi"; if (b.plan?.taskId) { const t = S.tasks.find((x) => x.id === b.plan.taskId); if (t) t.deletedAt = dkey(); }
-      addStat("irade", 5); grant(5, 2, "Net karar"); closeSheet(); render(); return;
+      addStat("irade", 5); grant(5, 2, "Net karar", "log"); closeSheet(); render(); return;
     }
     F.real = v;
     b.checks.push({ date: dkey(), stated: b.blocker, real: v, verdict: F.ev?.verdict || "" });
@@ -3977,7 +4057,7 @@ const A = {
   "wish-new": () => { F = { title: "" }; openSheet(() => `<div class="row between"><h2>✨ Yapmak istediğim</h2><button class="icon-btn" data-a="close-sheet">✕</button></div>
     <label class="f"><span>Ne?</span>${inp("title", "text", "Örn: Ahşap boyama")}</label><button class="btn block mt2" data-a="wish-save">Ekle</button><div style="height:12px"></div>`); },
   "wish-save": () => { const t = cap((F.title || "").trim()); if (!t) return toast("Bir şey yaz"); projEnsure().wishes.push({ id: uid(), title: t, done: 0 }); closeSheet(); save(); render(); },
-  "wish-done": (el) => { const w = S.projects.wishes.find((x) => x.id === el.dataset.id); w.done = Date.now(); addStat("ruh", 20); grant(20, 10, "Keyif ✨"); confetti(); render(); },
+  "wish-done": (el) => { const w = S.projects.wishes.find((x) => x.id === el.dataset.id); w.done = Date.now(); addStat("ruh", 20); grant(20, 10, "Keyif ✨", "log"); confetti(); render(); },
   "wish-del": (el) => { if (!confirm("Listeden silinsin mi?")) return; S.projects.wishes = S.projects.wishes.filter((x) => x.id !== el.dataset.id); save(); render(); },
   wk: (el) => { UI.weekStart = addDaysK(UI.weekStart, +el.dataset.v); UI.planDay = UI.weekStart; render(); },
   pday: (el) => { UI.planDay = el.dataset.k; UI.weekStart = addDaysK(el.dataset.k, -wday(el.dataset.k)); render(); },
@@ -4057,6 +4137,17 @@ const A = {
       closeSheet(); render(); toast("↩︎ Yedeğe dönüldü");
     } catch (e) { toast(e.message); }
   },
+  "ch-claim": (el) => {
+    const ws = weekStartOf(dkey()), x = S.challenges?.[ws]?.find((c) => c.id === el.dataset.id), c = challenges().find((c) => c.id === el.dataset.id);
+    if (!x || x.claimed || !c?.done) return;
+    x.claimed = 1; S.stats.challenges = (S.stats.challenges || 0) + 1; grant(c.xp, Math.ceil(c.xp / 2), "Meydan okuma 🏆"); confetti(); save(); render();
+  },
+  energy: (el) => {
+    const k = dkey(), slot = energySlot(); if (!slot) return;
+    S.energy ||= {}; S.energy[k] ||= {}; S.energy[k][slot] = { v: +el.dataset.v, h: new Date().getHours() };
+    _plan = null; save(); render(); toast("Kaydedildi ✓");
+  },
+  "energy-ask": () => { S.prefs.energyAsk = S.prefs.energyAsk === false; save(); rerenderSheet(); render(); },
   "dur-log": (el) => {
     const t = S.tasks.find((x) => x.id === el.dataset.id);
     S.durLog ||= []; S.durLog.push({ k: dkey(), cat: t?.cat || "diger", est: +el.dataset.e, act: +el.dataset.v });
@@ -4224,7 +4315,7 @@ const A = {
   "fix-pay": (el) => {
     const w = S.wallet, mk = monthKey(dkey()), id = el.dataset.id;
     w.paid[mk] ||= {};
-    if (w.paid[mk][id]) delete w.paid[mk][id]; else { w.paid[mk][id] = Date.now(); addStat("duzen", 5); grant(5, 2, "Fatura ödendi"); }
+    if (w.paid[mk][id]) delete w.paid[mk][id]; else { w.paid[mk][id] = Date.now(); addStat("duzen", 5); grant(5, 2, "Fatura ödendi", "log"); }
     save(); render();
   },
   "debt-new": () => { F = { name: "", total: "", paid: "", monthly: "", due: "" }; openSheet(debtForm); },
@@ -4351,7 +4442,7 @@ const A = {
   "pet-pet": () => {
     const k = dkey(); S.pet.petted ||= {};
     if (S.pet.petted[k]) return toast(`${S.pet.name} mutlu 🤍`);
-    S.pet.petted[k] = 1; addStat("ruh", 3); grant(3, 1, S.pet.name + " 🤍");
+    S.pet.petted[k] = 1; addStat("ruh", 3); grant(3, 1, S.pet.name + " 🤍", "log");
     document.querySelector(".petbig")?.classList.add("hop");
     setTimeout(() => rerenderSheet(), 450);
   },
