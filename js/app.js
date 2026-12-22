@@ -17,6 +17,7 @@ import { GTYPES, DUR, templateFor, totalMin as gTotal, doneMin as gDone, progres
 import { estMin, order as planOrder, buildDay, repairProposal, toMin as toMinP, fmt as fmtP } from "./planner.js";
 import { COMB, STRATEGY, SITUATIONS, evidence } from "./barriers.js";
 import { parsePlan, SAMPLE as TP_SAMPLE } from "./nlp.js";
+import { studyPlan, pace as exPace, needed as gradeNeed, gpa as calcGpa, LETTERS, dayMinutes, LEARN_MIN, REVIEW_MIN } from "./exam.js";
 import { prayerTimes, nextPrayer, currentPrayer, hijri, PRAYERS, PRAYABLE, PRAYER_NAME } from "./prayer.js";
 import { sb, cloud, initCloud, schedulePush, pull, push as cloudPush, signIn, signUp, signOut, fn, FN } from "./cloud.js";
 
@@ -364,6 +365,7 @@ function toggleTask(id, k = dkey()) {
     S.gold = Math.max(0, S.gold - g);
     if (S.xpDay?.[k]) S.xpDay[k] = Math.max(0, S.xpDay[k] - xp);
     if (t.goalStep) { const f = findStep(t.goalStep); if (f && f.s.via === "task") f.s.done = 0; }
+    if (t.examId) applyStudy(t, k, true);
     addStat(CAT_STAT[t.cat] || "duzen", -xp);
     S.stats.tasksDone = Math.max(0, S.stats.tasksDone - 1);
     if (t.type === "once") t.doneAt = null;
@@ -385,6 +387,7 @@ function toggleTask(id, k = dkey()) {
   addStat(CAT_STAT[t.cat] || "duzen", xp);
   S.completions[k][id] = xp;
   if (t.goalStep) { const f = findStep(t.goalStep); if (f && !f.s.done) { f.s.done = Date.now(); f.s.via = "task"; } }
+  if (t.examId) applyStudy(t, k, false);
   S.goldGiven[k][id] = g;
   S.stats.tasksDone++;
   if (t.type === "once") t.doneAt = k;
@@ -871,10 +874,119 @@ function attWarnings() {
   return risky.map(({ c, L }) => `<div class="card mt" style="border-color:var(--warn)"><div class="label" style="color:var(--warn)">Devam uyarısı</div>
     <b class="px-font" style="font-size:16px">${esc(c.name)} · ${L.pctTxt}</b><p class="small" style="margin:6px 0 0">${L.a.canMiss < 0 ? `Kalan derslerin hepsine girsen bile %${Math.round(L.a.min * 100)} altında kalıyorsun. Hocanla ya da danışmanınla konuş.` : L.a.canMiss === 0 ? "Dönem sonuna kadar <b>hiçbir</b> saati kaçırmaman lazım." : `Dönem sonuna kadar en fazla <b>${L.a.canMiss} saat</b> kaçırabilirsin.`}</p></div>`).join("");
 }
+/* ----- Final modu: konu dağıtımı, tekrar, not hesabı ----- */
+const STUDY_KINDS = ["final", "vize", "but", "quiz"];
+const studyExams = (k = dkey()) => (S.school?.exams || []).filter((e) => STUDY_KINDS.includes(e.kind) && e.date > k && !(e.optional && !e.topics?.length)).sort((a, b) => a.date.localeCompare(b.date));
+const courseOf = (e) => S.school.courses.find((x) => x.id === e.courseId);
+const examLabel = (e) => { const c = courseOf(e); return `${c ? c.code || c.name : "Sınav"} ${EXAM_KINDS[e.kind] || ""}`.trim(); };
+function finalModeOn(k = dkey()) {
+  const m = S.prefs.finalMode || "auto";
+  if (m === "off") return false;
+  const near = studyExams(k).filter((e) => !e.optional && (e.kind === "final" || e.kind === "vize") && daysUntil(e.date) <= 14);
+  return m === "on" ? studyExams(k).length > 0 : near.length > 0;
+}
+const studyToday = (e, k = dkey()) => studyPlan(e, k).find((d) => d.k === k) || null;
+function studyLine(e, k = dkey()) {
+  const d = studyToday(e, k);
+  if (!e.topics?.length) return "Konu listesi ekle, günlere dağıtayım";
+  if (!d || (!d.learn.length && !d.review.length && !d.general)) return "Bugün bu sınav için iş yok";
+  const parts = [];
+  if (d.learn.length) parts.push("Yeni: " + d.learn.map((t) => t.n).join(", "));
+  if (d.review.length) parts.push("Tekrar: " + d.review.map((t) => t.n).join(", "));
+  if (d.general) parts.push("Genel tekrar + çıkmış sorular");
+  return parts.join(" · ");
+}
+function applyStudy(t, k, undo) {
+  const e = S.school.exams.find((x) => x.id === t.examId);
+  if (!e?.topics?.length) return;
+  S.studyLog ||= {};
+  const key = k + "|" + e.id;
+  if (undo) {
+    const L = S.studyLog[key]; if (!L) return;
+    for (const id of L.learn) { const tp = e.topics.find((x) => x.id === id); if (tp && tp.learned === k) { tp.learned = null; tp.rev = []; } }
+    for (const id of L.review) { const tp = e.topics.find((x) => x.id === id); if (tp) { const i = (tp.rev || []).lastIndexOf(k); if (i >= 0) tp.rev.splice(i, 1); } }
+    delete S.studyLog[key]; return;
+  }
+  const d = studyToday(e, k); if (!d) return;
+  const L = { learn: [], review: [] };
+  for (const tp of d.learn) if (!tp.learned) { tp.learned = k; tp.rev = []; L.learn.push(tp.id); }
+  for (const tp of d.review) { tp.rev ||= []; tp.rev.push(k); L.review.push(tp.id); }
+  S.studyLog[key] = L;
+}
+function finalModeCard() {
+  const k = dkey(), list = studyExams(k).filter((e) => daysUntil(e.date) <= 21).slice(0, 4);
+  if (!list.length) return "";
+  let total = 0;
+  const rows = list.map((e) => {
+    const d = daysUntil(e.date), p = exPace(e, k), td = studyToday(e, k); total += dayMinutes(td);
+    const col = d <= 3 ? "var(--warn)" : "var(--acc)";
+    return `<button class="quest" data-a="exam-open" data-id="${e.id}" style="width:100%;text-align:left;color:var(--ink)"><div class="bar" style="background:${col}"></div>
+      <div style="width:52px;flex:none;text-align:center"><div class="px-font" style="font-size:24px;font-weight:700;color:${col}">${d}</div><div class="tiny muted">gün</div></div>
+      <div class="grow"><div class="t">${esc(examLabel(e))}</div><div class="why">${esc(studyLine(e, k))}</div>
+      <div class="meta">${p.total ? `<span>${p.learned}/${p.total} konu</span>${p.left ? `<span class="${p.heavy ? "red" : ""}">günde ~${p.perDay} konu</span>` : `<span class="green">Hepsi çalışıldı</span>`}` : `<span class="red">Konu listesi yok</span>`}<span>${fmtShort(e.date)} ${e.time}</span></div></div><span class="muted">›</span></button>`;
+  }).join("");
+  return `<div class="section-title"><h2>🎓 Final modu</h2><span class="small muted">${total ? `bugün ~${durTxt(total)}` : ""}</span></div>
+    ${rows}<p class="tiny muted" style="margin:6px 2px 0">Hazırlık görevini tikleyince bugünkü konular "çalışıldı" sayılır, tekrarları 1, 3 ve 7 gün sonraya kurulur. Final modunda proje ve takım işleri planda geriye alınır.</p>`;
+}
+function gradeOf(c) {
+  c.grade ||= { comps: [{ n: "Vize", w: 40, s: "" }, { n: "Final", w: 60, s: "" }], pass: 50, finMin: 0, credit: "", letter: "" };
+  return c.grade;
+}
+function gradeOut(c) {
+  const r = gradeNeed(gradeOf(c));
+  if (r.wSum !== 100) return `<span class="red">Ağırlıkların toplamı %${r.wSum}, 100 olmalı.</span>`;
+  if (r.done) return `Ortalaman: <b>${r.avg}</b> (geçme sınırı ${c.grade.pass})`;
+  if (r.impossible) return `<span class="red">${r.names.join(" + ")} için ${r.need} gerekiyor, yani bu sınırla geçmek zor. Bütünlemeyi ve bağıl değerlendirmeyi hesaba kat.</span>`;
+  return `Geçmek için <b>${r.names.join(" + ")}</b> sınavından en az <b class="px-font" style="font-size:20px">${r.need}</b> almalısın.`;
+}
+function gradeBox(c) {
+  const g = gradeOf(c);
+  return `<div class="label mt2">Not hesabı · ${esc(c.code || c.name)}</div>
+  ${g.comps.map((x, i) => `<div class="row steprow"><input data-gr="${c.id}.${i}.n" value="${esc(x.n)}" placeholder="Bileşen" style="flex:2"><input data-gr="${c.id}.${i}.w" value="${esc(x.w)}" inputmode="decimal" placeholder="%" style="flex:1"><input data-gr="${c.id}.${i}.s" value="${esc(x.s)}" inputmode="decimal" placeholder="Not" style="flex:1"><button class="icon-btn" data-a="gr-del" data-c="${c.id}" data-i="${i}" aria-label="Sil">✕</button></div>`).join("")}
+  <div class="row between tiny muted" style="margin-top:2px"><span>Ad · ağırlık % · aldığın not (bilmiyorsan boş)</span><button class="btn sm ghost" data-a="gr-add" data-c="${c.id}">＋ Bileşen</button></div>
+  <div class="row steprow"><label class="f grow"><span>Geçme ortalaması</span><input data-gr="${c.id}.pass" value="${esc(g.pass)}" inputmode="decimal"></label><label class="f grow"><span>Final alt sınırı</span><input data-gr="${c.id}.finMin" value="${esc(g.finMin)}" inputmode="decimal"></label></div>
+  <div class="card small" id="gr-out-${c.id}">${gradeOut(c)}</div>
+  <p class="tiny muted">Ağırlıkları ve sınırları dersin izlencesinden gir. Bağıl değerlendirmede harf notu sınıf ortalamasına göre değişir; bu hesap mutlak sınıra göredir.</p>`;
+}
+function examView() {
+  const e = S.school.exams.find((x) => x.id === UI.examId);
+  if (!e) return `<p>Sınav bulunamadı.</p>`;
+  e.topics ||= [];
+  const c = courseOf(e), k = dkey(), d = daysUntil(e.date), p = exPace(e, k), plan = studyPlan(e, k);
+  const planned = {}; for (const day of plan) for (const t of day.learn) planned[t.id] ||= day.k;
+  const topics = e.topics.map((t) => `<div class="quest ${t.learned ? "done" : ""}" data-a="ex-learn" data-id="${t.id}"><div class="grow"><div class="t">${esc(t.n)}</div><div class="meta">${t.learned ? `<span>Çalışıldı ${fmtShort(t.learned)}</span><span>Tekrar ${Math.min(3, (t.rev || []).length)}/3</span>` : planned[t.id] ? `<span>Planlanan: ${planned[t.id] === k ? "bugün" : fmtShort(planned[t.id]) + " " + DAYS[wday(planned[t.id])]}</span>` : ""}</div></div>
+    <button class="qmenu" data-a="ex-tdel" data-id="${t.id}" aria-label="Konuyu sil">✕</button><div class="check">${t.learned ? "✓" : ""}</div></div>`).join("");
+  const days = plan.filter((x) => x.learn.length || x.review.length || x.general).slice(0, 10).map((x) => `<div class="row" style="gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><div style="width:62px;flex:none"><b class="px-font" style="font-size:15px">${x.k === k ? "Bugün" : fmtShort(x.k)}</b><div class="tiny muted">${DAYS[wday(x.k)]} · ${durTxt(dayMinutes(x))}</div></div>
+    <div class="grow small">${x.learn.length ? `<div>📗 ${esc(x.learn.map((t) => t.n).join(", "))}</div>` : ""}${x.review.length ? `<div class="muted">🔁 ${esc(x.review.map((t) => t.n).join(", "))}</div>` : ""}${x.general ? `<div style="color:var(--acc)">🧠 Genel tekrar + çıkmış sorular</div>` : ""}</div></div>`).join("");
+  return `<div class="row between"><h2>${esc(examLabel(e))}</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <div class="card row"><div class="grow"><div class="small">${fmtDate(e.date)} · ${e.time}</div>${e.room ? `<div class="tiny muted">${esc(e.room)}</div>` : ""}${e.optional ? `<div class="tiny muted">Gerekirse girilecek</div>` : ""}</div>
+    <div class="center"><div class="px-font" style="font-size:36px;font-weight:700;line-height:1;color:${d <= 3 ? "var(--warn)" : "var(--ink)"}">${d}</div><div class="tiny muted">gün</div></div></div>
+  ${p.total ? `<div class="card small ${p.heavy ? "warnbox" : ""}">${p.left ? `${p.left} konu kaldı → günde <b>${p.perDay}</b> yeni konu (${p.days} günlük plan, son gün genel tekrar).${p.heavy ? " Bu tempo ağır: konuları birleştir ya da hazırlığı erkene çek." : ""}` : "Bütün konuları çalıştın. Kalan günlerde tekrarlar ve genel tekrar var."}</div>` : ""}
+  <div class="section-title"><h2>Konular</h2><span class="small muted">${p.learned}/${p.total}</span></div>
+  ${topics || `<div class="card small muted">Henüz konu yok. Slayt/ünite başlıklarını aşağıya her satıra bir tane yaz; uygulama onları hazırlık günlerine dağıtıp tekrarlarını kurar.</div>`}
+  <label class="f mt"><span>Konu ekle (her satıra bir konu)</span><textarea data-in="topicsTxt" rows="4" placeholder="Hafta 1: Crystal structures&#10;Hafta 2: Defects&#10;Hafta 3: Diffusion">${esc(F.topicsTxt || "")}</textarea></label>
+  <button class="btn block" data-a="ex-tadd">Konuları ekle</button>
+  ${days ? `<div class="section-title"><h2>Çalışma planı</h2></div><div class="card">${days}</div>` : ""}
+  ${c ? gradeBox(c) : ""}
+  <label class="f mt2"><span>Hazırlık kaç gün önceden başlasın?</span>${seg("exprep", [["7", "7 gün"], ["10", "10 gün"], ["14", "14 gün"], ["21", "21 gün"]], e.prep || 0)}</label>
+  <button class="btn ghost block mt" data-a="exam-edit" data-id="${e.id}">Tarih, saat, yer düzenle</button><div style="height:16px"></div>`;
+}
+function gpaView() {
+  const sc = S.school; sc.prevGpa ||= { gpa: "", credits: "" };
+  const list = sc.courses.map((c) => ({ c, g: gradeOf(c) }));
+  const r = calcGpa(list.map((x) => x.g), sc.prevGpa);
+  return `<div class="row between"><h2>Not ortalaması</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Her ders için kredisini (AKTS ya da yerel kredi, okulun hangisini kullanıyorsa) ve beklediğin harf notunu seç. Geçmiş dönemleri de girersen genel ortalaman (AGNO) hesaplanır.</p>
+  ${list.map(({ c, g }) => `<div class="card"><div class="row between"><b>${esc(c.code || "")} ${esc(c.name)}</b><input data-gp="${c.id}.credit" value="${esc(g.credit)}" inputmode="decimal" placeholder="Kredi" style="width:84px;flex:none"></div>
+    <div class="seg grid4 mt" style="grid-template-columns:repeat(5,1fr)">${LETTERS.map(([l]) => `<button data-a="gp-letter" data-c="${c.id}" data-v="${l}" class="${g.letter === l ? "on" : ""}">${l}</button>`).join("")}</div></div>`).join("")}
+  <div class="row steprow"><label class="f grow"><span>Önceki AGNO</span><input data-gp="prev.gpa" value="${esc(sc.prevGpa.gpa)}" inputmode="decimal" placeholder="2.85"></label><label class="f grow"><span>Önceki toplam kredi</span><input data-gp="prev.credits" value="${esc(sc.prevGpa.credits)}" inputmode="decimal" placeholder="120"></label></div>
+  <div class="card center"><div class="row" style="justify-content:space-around"><div><div class="label">Dönem</div><div class="px-font" style="font-size:30px;font-weight:700">${r.term ?? "—"}</div></div><div><div class="label">Genel (AGNO)</div><div class="px-font" style="font-size:30px;font-weight:700;color:var(--acc)">${r.cum ?? "—"}</div></div></div><div class="tiny muted">${r.credits} kredi bu dönem · ${r.totalCredits} toplam</div></div>
+  <p class="tiny muted">Harf katsayıları: AA 4 · BA 3.5 · BB 3 · CB 2.5 · CC 2 · DC 1.5 · DD 1 · FD 0.5 · FF 0.</p><div style="height:16px"></div>`;
+}
 function todaySchool() {
   const k = dkey();
   const cls = classesOn(S.school, k).filter((x) => x.course.attend !== false);
-  return `${attWarnings()}${examCountdowns()}${cls.length ? `<div class="section-title"><h2>Dersler</h2><span class="small muted">${cls.length}</span></div>${cls.map((x) => classRow(x, k)).join("")}` : ""}`;
+  return `${attWarnings()}${finalModeOn(k) ? finalModeCard() : examCountdowns()}${cls.length ? `<div class="section-title"><h2>Dersler</h2><span class="small muted">${cls.length}</span></div>${cls.map((x) => classRow(x, k)).join("")}` : ""}`;
 }
 
 /* ----- Plan sekmesi ----- */
@@ -933,9 +1045,9 @@ function planSchool() {
   }).join("");
   const up = upcomingExams(sc, k, { withOptional: true });
   const missingFinal = sc.courses.filter((c) => !sc.exams.some((e) => e.courseId === c.id && e.kind === "final"));
-  const exams = up.map((e) => `<button class="quest" data-a="exam-edit" data-id="${e.id}" style="width:100%;text-align:left;color:var(--ink);${e.optional ? "opacity:.6" : ""}"><div class="bar" style="background:${e.optional ? "var(--line2)" : "var(--warn)"}"></div>
+  const exams = up.map((e) => `<button class="quest" data-a="exam-open" data-id="${e.id}" style="width:100%;text-align:left;color:var(--ink);${e.optional ? "opacity:.6" : ""}"><div class="bar" style="background:${e.optional ? "var(--line2)" : "var(--warn)"}"></div>
     <div style="width:56px;flex:none;text-align:center"><div class="px-font" style="font-size:22px;font-weight:700">${daysUntil(e.date)}</div><div class="tiny muted">gün</div></div>
-    <div class="grow"><div class="t">${esc(examTitle(sc, e))}</div><div class="meta"><span>${fmtShort(e.date)} ${DAYS[wday(e.date)]} · ${e.time}</span>${e.room ? `<span>${esc(e.room)}</span>` : ""}${e.optional ? "<span>Gerekirse</span>" : +e.prep ? `<span>${e.prep} gün önceden hazırlık</span>` : ""}</div></div><span class="muted">›</span></button>`).join("");
+    <div class="grow"><div class="t">${esc(examTitle(sc, e))}</div><div class="meta"><span>${fmtShort(e.date)} ${DAYS[wday(e.date)]} · ${e.time}</span>${e.room ? `<span>${esc(e.room)}</span>` : ""}${e.optional ? "<span>Gerekirse</span>" : +e.prep ? `<span>${e.prep} gün önceden hazırlık</span>` : ""}${e.topics?.length ? `<span>${exPace(e, k).learned}/${e.topics.length} konu</span>` : ""}</div></div><span class="muted">›</span></button>`).join("");
   return `${!sc.courses.length && isRidvan() ? `<div class="card mt accent"><b class="px-font" style="font-size:16px">Ders programın hazır</b><p class="small muted" style="margin:6px 0 10px">DEÜ EEE 2026 Güz: 4 ders (EMT'nin pazartesi 16:10 saati, Türk Dili muafiyeti dahil), final ve bütünleme tarihleri, sınav hazırlık görevleri.</p><button class="btn block" data-a="school-preset">Programımı yükle</button></div>` : ""}
   ${sc.courses.length ? `<div class="card mt row"><div class="grow"><b class="px-font" style="font-size:15px">DEYSIS e-yoklama</b><div class="tiny muted">${sc.deysis ? "Derste \"QR yoklama\" butonu DEYSIS'i açar ve seni \"Gittim\" olarak işaretler." : "Okulun QR yoklama sistemine kısayol."}</div></div>
     ${sc.deysis ? `<a class="btn sm ghost" href="${DEYSIS_URL}" target="_blank" rel="noopener">Aç ↗</a>` : `<button class="btn sm" data-a="deysis-on">Bağla</button>`}</div>` : ""}
@@ -944,6 +1056,8 @@ function planSchool() {
   <div class="section-title"><h2>Sınavlar</h2><button class="btn sm ghost" data-a="exam-new">＋ Sınav</button></div>
   ${missingFinal.length ? `<div class="note">${missingFinal.map((c) => esc(c.code || c.name)).join(", ")} için final tarihi yok. <button class="btn sm ghost" data-a="exam-new" data-c="${missingFinal[0].id}" style="margin-left:4px">Ekle</button></div>` : ""}
   ${exams || `<div class="card small muted">Yaklaşan sınav yok.</div>`}
+  ${sc.courses.length ? `<div class="card mt"><b class="px-font" style="font-size:15px">🎓 Final modu</b><div class="tiny muted" style="margin:4px 0 10px">${{ auto: "Otomatik: final ya da vize 14 gün içindeyse açılır", on: "Hep açık", off: "Kapalı" }[S.prefs.finalMode || "auto"]}${finalModeOn() ? " · şu an açık" : ""}. Açıkken Bugün'de sınav kartları ve günün konuları çıkar, proje/takım işleri planda geriye alınır.</div>${seg("finalMode", [["auto", "Otomatik"], ["on", "Açık"], ["off", "Kapalı"]], S.prefs.finalMode || "auto")}</div>
+  <button class="btn ghost block mt" data-a="gpa-open">📊 Not ortalaması (AGNO) hesapla</button>` : ""}
   <div class="section-title"><h2>Dönem</h2><button class="btn sm ghost" data-a="term-edit">Düzenle</button></div>
   <div class="card small">${sc.term.start ? `Dersler: <b>${fmtShort(sc.term.start)}</b> – <b>${fmtShort(sc.term.end || sc.term.start)}</b>` : "Dönem tarihleri girilmedi"}${(sc.term.holidays || []).length ? `<div class="tiny muted" style="margin-top:4px">Tatil: ${sc.term.holidays.map((h) => `${fmtShort(h.date)} ${esc(h.label)}`).join(", ")}</div>` : ""}
   <div class="tiny muted" style="margin-top:6px">Katılım DEYSIS gibi ders saati (45 dk) bazında ve yüzde olarak hesaplanır. "Kaçırabileceğin saat", dönem sonuna kalan derslerin hepsine katılırsan alt sınırın üstünde kalmak için hesaplanır. Dönem bitişi tahmini; değişirse Düzenle'den güncelle.</div></div>`;
@@ -1226,7 +1340,7 @@ function questHtml(t, xpGiven, opt = {}) {
   return `<div class="quest ${done ? "done" : ""}" data-a="toggle" data-id="${t.id}">
     <div class="bar" style="background:${CATS[t.cat]?.color}"></div>
     <div class="ic">${opt.num ? `<span class="qnum">${opt.num}</span>` : t.icon || CATS[t.cat]?.icon}</div>
-    <div class="grow"><div class="t">${opt.num ? `${t.icon || ""} ` : ""}${esc(t.title)}</div>${opt.why && !done ? `<div class="why">${esc(opt.why)}</div>` : ""}
+    <div class="grow"><div class="t">${opt.num ? `${t.icon || ""} ` : ""}${esc(t.title)}</div>${t.examId && !done && S.school.exams.find((e) => e.id === t.examId)?.topics?.length ? `<div class="why">📗 ${esc(studyLine(S.school.exams.find((e) => e.id === t.examId)))}</div>` : opt.why && !done ? `<div class="why">${esc(opt.why)}</div>` : ""}
       <div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${t.overdue ? `<span class="red">Gecikti</span>` : ""}<span class="xp-tag">+${xp} XP</span>${!done && tx.tags.length ? `<span class="tiny" style="color:var(--info)">${tx.tags.map((x) => x.split(" ")[0]).join(" · ")}</span>` : ""}</div></div>
     ${opt.menu && !done ? `<button class="qmenu" data-a="task-menu" data-id="${t.id}" aria-label="Seçenekler">⋯</button>` : ""}<div class="check">${done ? "✓" : ""}</div></div>`;
 }
@@ -2065,6 +2179,7 @@ const CAT_OF_STAT = { zihin: "ders", beden: "spor", odak: "kisisel", zanaat: "pr
 /* ---------- Günlük planlayıcı ---------- */
 function planItems(k = dkey()) {
   const comp = S.completions[k] || {};
+  const fm = finalModeOn(k);
   const items = [];
   for (const t of todaysTasks(k)) {
     if (comp[t.id] !== undefined) continue;
@@ -2074,7 +2189,13 @@ function planItems(k = dkey()) {
     if (t.type === "range") dl = { date: addDaysK(t.to, 1), label: t.examId ? "Sınav" : "Bitiş" };
     if (t.goalStep) { const f = findStep(t.goalStep); const d = [f?.m.due, f?.g.deadline].filter(Boolean).sort()[0]; if (d) dl = { date: d, label: f.g.title }; }
     if (kind === "recurring") dl = { date: k, label: "" };
-    items.push({ t, kind, dl, goalTitle: g ? g.title : "" });
+    const it = { t, kind, dl, goalTitle: g ? g.title : "" };
+    if (t.examId) { const e = S.school.exams.find((x) => x.id === t.examId); const td = e?.topics?.length ? studyToday(e, k) : null; if (td) { const m = dayMinutes(td); if (!m) continue; it.t = { ...t, min: m }; } }
+    if (fm) {
+      if (t.examId || t.cat === "ders") it.boost = { v: 2, ic: "🎓", txt: "Final modu: ders öne alındı" };
+      else if ((t.cat === "proje" || t.cat === "takim") && !t.imp && kind !== "once") it.mult = { v: 0.6, ic: "🎓", txt: "Final modu: ertelenebilir iş, geriye alındı" };
+    }
+    items.push(it);
   }
   const p = S.fitness.program;
   if (p && isTrainingDay(k) && !sessionOn(k) && !S.fitness.active) {
@@ -2527,8 +2648,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.21";
+const APP_VERSION = "2.22";
 const CHANGELOG = [
+  { v: "2.22", t: "Final modu", items: ["🎓 Sınava <b>konu listesi</b> ekle: konular hazırlık günlerine dağıtılır, tekrarlar 1, 3 ve 7 gün sonraya kurulur, son gün genel tekrar", "Hazırlık görevi o günün konularını ve süresini gösterir; tikleyince konular çalışıldı sayılır", "Final haftasında ders işleri öne, proje/takım işleri geriye alınır (Plan → Okul → Final modu)", "🧮 <b>Finalden kaç almalıyım?</b> hesabı (sınava dokun)", "📊 <b>AGNO</b> hesaplayıcı (Plan → Okul)"] },
   { v: "2.21", t: "İbadet ve Yenilikler", items: ["🕌 İsteğe bağlı <b>İbadet</b>: konumuna göre namaz vakitleri, sıradaki vakte geri sayım, Ramazan'da iftar/sahur sayacı (Ben → İbadet'ten aç)", "✨ Bu ekran: her güncellemede yenilikler bir kez gösterilir; Ben → Yenilikler'den tekrar bakabilirsin"] },
   { v: "2.20", t: "Kontrol sende", items: ["Her görevde ⋯ → <b>Bugüne ekle</b> / <b>Başka bir güne koy</b>", "Bugün'de ↕️ ile <b>kendi sıran</b>", "Plan düzenlemede her işin gününü sen seçebilirsin", "Görev formunda \"hangi gün\" ve \"son tarih\" ayrı"] },
   { v: "2.18", t: "Bugün ekranı", items: ["⋯ menüsü: bugünlük atla, yarına ertele, düzenle, sil", "＋ Bugüne ekle ve ✍️ Yazarak ekle butonları"] },
@@ -2910,7 +3032,11 @@ function settingsForm() {
 const A = {
   "close-sheet": () => { if (swTimer) { clearInterval(swTimer.id); swTimer = null; } closeSheet(); render(); },
   "close-lvl": (el) => el.closest(".levelup").remove(),
-  seg: (el) => { F[el.dataset.k] = el.dataset.v; rerenderSheet() || (sheetFn ? null : render()); },
+  seg: (el) => {
+    if (el.dataset.k === "finalMode") { S.prefs.finalMode = el.dataset.v; _plan = null; save(); return render(); }
+    if (el.dataset.k === "exprep") { const e = S.school.exams.find((x) => x.id === UI.examId); if (e) { e.prep = +el.dataset.v; syncPrepTasks(); save(); } return rerenderSheet(); }
+    F[el.dataset.k] = el.dataset.v; rerenderSheet() || (sheetFn ? null : render());
+  },
   dayt: (el) => {
     const k = el.dataset.k, v = +el.dataset.v;
     F[k] = F[k] || [];
@@ -3742,6 +3868,25 @@ const A = {
     F = { courseId: el?.dataset?.c || S.school.courses[0].id, kind: "final", date: addDaysK(dkey(), 14), time: "09:00", room: "", prep: "14", optional: "0" };
     openSheet(examForm, true);
   },
+  "exam-open": (el) => { UI.examId = el.dataset.id; F = { topicsTxt: "" }; openSheet(examView, true); },
+  "ex-tadd": () => {
+    const e = S.school.exams.find((x) => x.id === UI.examId); if (!e) return;
+    const lines = (F.topicsTxt || "").split(/\n+/).map((x) => x.replace(/^[\s\-•*\d.)]+/, "").trim()).filter(Boolean);
+    if (!lines.length) return toast("Her satıra bir konu yaz");
+    e.topics ||= []; for (const n of lines) e.topics.push({ id: uid(), n: cap(n), learned: null, rev: [] });
+    if (!+e.prep) { e.prep = 14; syncPrepTasks(); }
+    F.topicsTxt = ""; save(); rerenderSheet(); toast(`${lines.length} konu eklendi`);
+  },
+  "ex-learn": (el) => {
+    const e = S.school.exams.find((x) => x.id === UI.examId); const t = e?.topics.find((x) => x.id === el.dataset.id); if (!t) return;
+    if (t.learned) { t.learned = null; t.rev = []; } else { t.learned = dkey(); t.rev = []; }
+    save(); rerenderSheet();
+  },
+  "ex-tdel": (el) => { const e = S.school.exams.find((x) => x.id === UI.examId); if (!e) return; e.topics = e.topics.filter((x) => x.id !== el.dataset.id); save(); rerenderSheet(); },
+  "gr-add": (el) => { const c = S.school.courses.find((x) => x.id === el.dataset.c); gradeOf(c).comps.push({ n: "Quiz", w: 0, s: "" }); save(); rerenderSheet(); },
+  "gr-del": (el) => { const c = S.school.courses.find((x) => x.id === el.dataset.c); gradeOf(c).comps.splice(+el.dataset.i, 1); save(); rerenderSheet(); },
+  "gpa-open": () => { openSheet(gpaView, true); },
+  "gp-letter": (el) => { const c = S.school.courses.find((x) => x.id === el.dataset.c); const g = gradeOf(c); g.letter = g.letter === el.dataset.v ? "" : el.dataset.v; save(); rerenderSheet(); },
   "exam-edit": (el) => { const e = S.school.exams.find((x) => x.id === el.dataset.id); F = { ...e, prep: String(e.prep || 0), optional: e.optional ? "1" : "0" }; openSheet(examForm, true); },
   "exam-save": () => {
     if (!F.date) return toast("Tarih seç");
@@ -4109,6 +4254,17 @@ document.addEventListener("click", (e) => {
 document.addEventListener("input", (e) => {
   const t = e.target;
   if (t.dataset.in) F[t.dataset.in] = t.value;
+  if (t.dataset.gr) {
+    const [cid, a, b] = t.dataset.gr.split("."); const c = S.school.courses.find((x) => x.id === cid); if (!c) return;
+    const g = gradeOf(c), v = t.value.replace(",", ".");
+    if (b) g.comps[+a][b] = b === "n" ? t.value : v; else g[a] = v;
+    save(); const o = document.getElementById("gr-out-" + cid); if (o) o.innerHTML = gradeOut(c);
+  }
+  if (t.dataset.gp) {
+    const [cid, f] = t.dataset.gp.split("."), v = t.value.replace(",", ".");
+    if (cid === "prev") S.school.prevGpa[f] = v; else { const c = S.school.courses.find((x) => x.id === cid); if (c) gradeOf(c)[f] = v; }
+    save();
+  }
   if (t.dataset.mv) { F.mvOver ||= {}; F.mvOver[t.dataset.mv] = t.value; }
   if (t.dataset.ti !== undefined && F.items) F.items[+t.dataset.ti].title = t.value;
   if (t.dataset.gm !== undefined && F.ms) { F.ms[+t.dataset.gm].title = t.value; F.msKey = "keep"; }
@@ -4125,6 +4281,7 @@ document.addEventListener("input", (e) => {
   }
 });
 document.addEventListener("change", (e) => {
+  if (e.target.dataset?.gp) { rerenderSheet(); return; }
   if (e.target.id !== "import-file") return;
   const file = e.target.files[0];
   if (!file) return;

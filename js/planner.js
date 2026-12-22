@@ -27,7 +27,9 @@ export function scoreItem(it, today) {
   const effort = Math.min(6, Math.max(1, m / 30));
   if (m <= 20) reasons.push({ ic: "⚡", txt: `Kısa iş (${dur(m)}): hızlıca bitir, ivme kazan` });
   if (m >= 90) reasons.push({ ic: "🧱", txt: `Uzun iş (${dur(m)}): enerjinin yüksek olduğu saate kondu` });
-  const score = (value + crit) / effort;
+  if (it.boost) { value += it.boost.v; reasons.unshift({ ic: it.boost.ic, txt: it.boost.txt }); }
+  let score = (value + crit) / effort;
+  if (it.mult) { score *= it.mult.v; reasons.push({ ic: it.mult.ic, txt: it.mult.txt }); }
   return { ...it, min: m, score, overdue, reasons, heavy: m >= 60 || t.diff === 3 };
 }
 export function order(items, today) {
