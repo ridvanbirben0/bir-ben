@@ -156,8 +156,8 @@ function normalize(raw) {
   o.avatar = normalizeAvatar(o.avatar);
   o.chores ||= []; o.shieldDays ||= {}; o.penaltyDays ||= {};
   o.school = Object.assign(freshSchool(), o.school);
-  for (const c of o.school.courses) if (!c.dey && PRESET_DEYSIS[c.id] && /r[ıi]dvan/i.test(o.profile?.name || "")) { c.dey = { ...PRESET_DEYSIS[c.id] }; o.school.deysis = true; }
-  for (const ex of PRESET_EXTRA_EXAMS) if (o.school.courses.some((c) => c.id === ex.courseId) && !o.school.exams.some((e) => e.id === ex.id)) { o.school.exams.push({ ...ex }); o._needPrep = true; }
+  if (!o.school.archive?.length) for (const c of o.school.courses) if (!c.dey && PRESET_DEYSIS[c.id] && /r[ıi]dvan/i.test(o.profile?.name || "")) { c.dey = { ...PRESET_DEYSIS[c.id] }; o.school.deysis = true; }
+  if (!o.school.archive?.length) for (const ex of PRESET_EXTRA_EXAMS) if (o.school.courses.some((c) => c.id === ex.courseId) && !o.school.exams.some((e) => e.id === ex.id)) { o.school.exams.push({ ...ex }); o._needPrep = true; }
   (o.tasks || []).forEach((t) => (t.title = cap(t.title)));
   (o.rewards || []).forEach((r) => (r.title = cap(r.title)));
   o.chores.forEach((c) => (c.name = cap(c.name)));
@@ -902,6 +902,50 @@ function attWarnings() {
   return risky.map(({ c, L }) => `<div class="card mt" style="border-color:var(--warn)"><div class="label" style="color:var(--warn)">Devam uyarısı</div>
     <b class="px-font" style="font-size:16px">${esc(c.name)} · ${L.pctTxt}</b><p class="small" style="margin:6px 0 0">${L.a.canMiss < 0 ? `Kalan derslerin hepsine girsen bile %${Math.round(L.a.min * 100)} altında kalıyorsun. Hocanla ya da danışmanınla konuş.` : L.a.canMiss === 0 ? "Dönem sonuna kadar <b>hiçbir</b> saati kaçırmaman lazım." : `Dönem sonuna kadar en fazla <b>${L.a.canMiss} saat</b> kaçırabilirsin.`}</p></div>`).join("");
 }
+/* ----- Ödevler / teslimler ----- */
+const hwTasks = () => S.tasks.filter((t) => t.hwCourse && !t.deletedAt);
+function hwSection() {
+  const k = dkey(), list = hwTasks().sort((a, b) => (!!a.doneAt - !!b.doneAt) || (a.due || a.date).localeCompare(b.due || b.date));
+  const open = list.filter((t) => !t.doneAt), done = list.filter((t) => t.doneAt).slice(0, 3);
+  const row = (t) => { const c = S.school.courses.find((x) => x.id === t.hwCourse); const d = t.due ? daysUntil(t.due) : null;
+    return `<button class="quest ${t.doneAt ? "done" : ""}" data-a="hw-edit" data-id="${t.id}" style="width:100%;text-align:left;color:var(--ink)"><div class="bar" style="background:${c?.color || "var(--line2)"}"></div>
+      <div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span>${esc(c ? c.code || c.name : "")}</span>${t.due ? `<span class="${!t.doneAt && d <= 1 ? "red" : ""}">Teslim: ${d === 0 ? "bugün" : d === 1 ? "yarın" : fmtShort(t.due)}${t.time ? " " + t.time : ""}</span>` : ""}${!t.doneAt && t.date !== t.due ? `<span>Çalışma: ${t.date === k ? "bugün" : fmtShort(t.date)}</span>` : ""}</div></div>${t.doneAt ? `<div class="check">✓</div>` : `<span class="muted">›</span>`}</button>`; };
+  return `<div class="section-title"><h2>Ödev ve teslimler</h2><button class="btn sm ghost" data-a="hw-new">＋ Ödev</button></div>
+  ${open.map(row).join("") || `<div class="card small muted">Bekleyen ödev, lab raporu ya da proje teslimi yok.</div>`}${done.map(row).join("")}`;
+}
+function hwForm() {
+  return `<div class="row between"><h2>${F.id ? "Ödevi düzenle" : "Yeni ödev / teslim"}</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <label class="f"><span>Ders</span>${sel("course", S.school.courses.map((c) => [c.id, `${c.code ? c.code + " · " : ""}${c.name}`]))}</label>
+  <label class="f"><span>Ne?</span>${inp("title", "text", "Örn: Lab 3 raporu")}</label>
+  <div class="row"><label class="f grow"><span>Teslim tarihi</span>${inp("due", "date")}</label><label class="f grow"><span>Saat (varsa)</span>${inp("time", "time")}</label></div>
+  <label class="f"><span>Hangi gün üzerinde çalışayım?</span>${inp("date", "date")}</label>
+  <p class="tiny muted">Görev o gün Bugün'e gelir; bitmezse teslim tarihine kadar her gün öne çıkar.</p>
+  <label class="f"><span>Ne kadar sürer?</span>${seg("min", [["30", "30 dk"], ["60", "1 sa"], ["120", "2 sa"], ["180", "3 sa+"]], F.min)}</label>
+  <button class="btn block mt2" data-a="hw-save">Kaydet</button>
+  ${F.id ? `<button class="btn danger block mt" data-a="hw-del">Sil</button>` : ""}<div style="height:16px"></div>`;
+}
+/* ----- Dönem geçişi ----- */
+function termName(t) {
+  const k = t?.start; if (!k) return "Geçen dönem";
+  const [y, m] = k.split("-").map(Number);
+  return m >= 8 ? `${y}-${String((y + 1) % 100).padStart(2, "0")} Güz` : m >= 6 ? `${y} Yaz` : `${y - 1}-${String(y % 100).padStart(2, "0")} Bahar`;
+}
+function termEndCard() {
+  const sc = S.school, k = dkey();
+  if (!sc.courses.length || !sc.term.end || k <= sc.term.end) return "";
+  if (sc.exams.some((e) => e.date >= k && !e.optional)) return "";
+  return `<div class="card mt accent"><b class="px-font" style="font-size:16px">🎒 Dönem bitti gibi</b><p class="small muted" style="margin:6px 0 10px">Derslerin ve sınavların bitti. Bu dönemi arşivleyip yeni dönemin programını girmek ister misin?</p><button class="btn block" data-a="term-new">Yeni döneme geç</button></div>`;
+}
+function termWizard() {
+  const sc = S.school, withLetter = sc.courses.filter((c) => c.grade?.letter && +c.grade.credit > 0).length;
+  return `<div class="row between"><h2>Yeni döneme geç</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <div class="card small"><b>Arşive gidecek:</b> ${sc.courses.length} ders, ${sc.exams.length} sınav, devam kayıtları.<br>${withLetter ? `Harf notu ve kredisi girilmiş <b>${withLetter} ders</b> genel ortalamana (AGNO) eklenecek.` : `Harf notlarını girmediysen önce <button class="btn sm ghost" data-a="gpa-open">AGNO</button> ekranından girebilirsin; sonra da girebilirsin.`}</div>
+  <label class="f"><span>Biten dönemin adı</span>${inp("tname", "text")}</label>
+  <label class="f"><span>Dersler</span>${seg("keep", [["0", "Hepsini arşivle"], ["1", "Dersleri koru, saatleri değiştiririm"]], F.keep)}</label>
+  <div class="row"><label class="f grow"><span>Yeni dönem başlangıcı</span>${inp("start", "date")}</label><label class="f grow"><span>Bitişi (tahmini)</span>${inp("end", "date")}</label></div>
+  <p class="tiny muted">Sonra Plan → Okul'dan yeni derslerini (＋ Ders) ve sınav tarihlerini eklersin. Ödev görevlerin olduğu gibi kalır.</p>
+  <button class="btn block mt2" data-a="term-go">Arşivle ve yeni döneme başla</button><div style="height:16px"></div>`;
+}
 /* ----- Final modu: konu dağıtımı, tekrar, not hesabı ----- */
 const STUDY_KINDS = ["final", "vize", "but", "quiz"];
 const studyExams = (k = dkey()) => (S.school?.exams || []).filter((e) => STUDY_KINDS.includes(e.kind) && e.date > k && !(e.optional && !e.topics?.length)).sort((a, b) => a.date.localeCompare(b.date));
@@ -1008,9 +1052,11 @@ function gpaView() {
   ${list.map(({ c, g }) => `<div class="card"><div class="row between"><b>${esc(c.code || "")} ${esc(c.name)}</b><input data-gp="${c.id}.credit" value="${esc(g.credit)}" inputmode="decimal" placeholder="Kredi" style="width:84px;flex:none"></div>
     <div class="seg grid4 mt" style="grid-template-columns:repeat(5,1fr)">${LETTERS.map(([l]) => `<button data-a="gp-letter" data-c="${c.id}" data-v="${l}" class="${g.letter === l ? "on" : ""}">${l}</button>`).join("")}</div></div>`).join("")}
   <div class="row steprow"><label class="f grow"><span>Önceki AGNO</span><input data-gp="prev.gpa" value="${esc(sc.prevGpa.gpa)}" inputmode="decimal" placeholder="2.85"></label><label class="f grow"><span>Önceki toplam kredi</span><input data-gp="prev.credits" value="${esc(sc.prevGpa.credits)}" inputmode="decimal" placeholder="120"></label></div>
-  <div class="card center"><div class="row" style="justify-content:space-around"><div><div class="label">Dönem</div><div class="px-font" style="font-size:30px;font-weight:700">${r.term ?? "—"}</div></div><div><div class="label">Genel (AGNO)</div><div class="px-font" style="font-size:30px;font-weight:700;color:var(--acc)">${r.cum ?? "—"}</div></div></div><div class="tiny muted">${r.credits} kredi bu dönem · ${r.totalCredits} toplam</div></div>
+  <div class="card center" id="gpa-out">${gpaOut(r)}</div>
   <p class="tiny muted">Harf katsayıları: AA 4 · BA 3.5 · BB 3 · CB 2.5 · CC 2 · DC 1.5 · DD 1 · FD 0.5 · FF 0.</p><div style="height:16px"></div>`;
 }
+const gpaOut = (r) => `<div class="row" style="justify-content:space-around"><div><div class="label">Dönem</div><div class="px-font" style="font-size:30px;font-weight:700">${r.term ?? "—"}</div></div><div><div class="label">Genel (AGNO)</div><div class="px-font" style="font-size:30px;font-weight:700;color:var(--acc)">${r.cum ?? "—"}</div></div></div><div class="tiny muted">${r.credits} kredi bu dönem · ${r.totalCredits} toplam</div>`;
+const gpaNow = () => calcGpa(S.school.courses.map((c) => gradeOf(c)), S.school.prevGpa || {});
 function todaySchool() {
   const k = dkey();
   const cls = classesOn(S.school, k).filter((x) => x.course.attend !== false);
@@ -1076,7 +1122,7 @@ function planSchool() {
   const exams = up.map((e) => `<button class="quest" data-a="exam-open" data-id="${e.id}" style="width:100%;text-align:left;color:var(--ink);${e.optional ? "opacity:.6" : ""}"><div class="bar" style="background:${e.optional ? "var(--line2)" : "var(--warn)"}"></div>
     <div style="width:56px;flex:none;text-align:center"><div class="px-font" style="font-size:22px;font-weight:700">${daysUntil(e.date)}</div><div class="tiny muted">gün</div></div>
     <div class="grow"><div class="t">${esc(examTitle(sc, e))}</div><div class="meta"><span>${fmtShort(e.date)} ${DAYS[wday(e.date)]} · ${e.time}</span>${e.room ? `<span>${esc(e.room)}</span>` : ""}${e.optional ? "<span>Gerekirse</span>" : +e.prep ? `<span>${e.prep} gün önceden hazırlık</span>` : ""}${e.topics?.length ? `<span>${exPace(e, k).learned}/${e.topics.length} konu</span>` : ""}</div></div><span class="muted">›</span></button>`).join("");
-  return `${!sc.courses.length && isRidvan() ? `<div class="card mt accent"><b class="px-font" style="font-size:16px">Ders programın hazır</b><p class="small muted" style="margin:6px 0 10px">DEÜ EEE 2026 Güz: 4 ders (EMT'nin pazartesi 16:10 saati, Türk Dili muafiyeti dahil), final ve bütünleme tarihleri, sınav hazırlık görevleri.</p><button class="btn block" data-a="school-preset">Programımı yükle</button></div>` : ""}
+  return `${termEndCard()}${!sc.courses.length && isRidvan() && !sc.archive?.length ? `<div class="card mt accent"><b class="px-font" style="font-size:16px">Ders programın hazır</b><p class="small muted" style="margin:6px 0 10px">DEÜ EEE 2026 Güz: 4 ders (EMT'nin pazartesi 16:10 saati, Türk Dili muafiyeti dahil), final ve bütünleme tarihleri, sınav hazırlık görevleri.</p><button class="btn block" data-a="school-preset">Programımı yükle</button></div>` : ""}
   ${sc.courses.length ? `<div class="card mt row"><div class="grow"><b class="px-font" style="font-size:15px">DEYSIS e-yoklama</b><div class="tiny muted">${sc.deysis ? "Derste \"QR yoklama\" butonu DEYSIS'i açar ve seni \"Gittim\" olarak işaretler." : "Okulun QR yoklama sistemine kısayol."}</div></div>
     ${sc.deysis ? `<a class="btn sm ghost" href="${DEYSIS_URL}" target="_blank" rel="noopener">Aç ↗</a>` : `<button class="btn sm" data-a="deysis-on">Bağla</button>`}</div>` : ""}
   <div class="section-title"><h2>Derslerim</h2><button class="btn sm ghost" data-a="course-new">＋ Ders</button></div>
@@ -1086,9 +1132,13 @@ function planSchool() {
   ${exams || `<div class="card small muted">Yaklaşan sınav yok.</div>`}
   ${sc.courses.length ? `<div class="card mt"><b class="px-font" style="font-size:15px">🎓 Final modu</b><div class="tiny muted" style="margin:4px 0 10px">${{ auto: "Otomatik: final ya da vize 14 gün içindeyse açılır", on: "Hep açık", off: "Kapalı" }[S.prefs.finalMode || "auto"]}${finalModeOn() ? " · şu an açık" : ""}. Açıkken Bugün'de sınav kartları ve günün konuları çıkar, proje/takım işleri planda geriye alınır.</div>${seg("finalMode", [["auto", "Otomatik"], ["on", "Açık"], ["off", "Kapalı"]], S.prefs.finalMode || "auto")}</div>
   <button class="btn ghost block mt" data-a="gpa-open">📊 Not ortalaması (AGNO) hesapla</button>` : ""}
+  ${sc.courses.length ? hwSection() : ""}
   <div class="section-title"><h2>Dönem</h2><button class="btn sm ghost" data-a="term-edit">Düzenle</button></div>
-  <div class="card small">${sc.term.start ? `Dersler: <b>${fmtShort(sc.term.start)}</b> – <b>${fmtShort(sc.term.end || sc.term.start)}</b>` : "Dönem tarihleri girilmedi"}${(sc.term.holidays || []).length ? `<div class="tiny muted" style="margin-top:4px">Tatil: ${sc.term.holidays.map((h) => `${fmtShort(h.date)} ${esc(h.label)}`).join(", ")}</div>` : ""}
-  <div class="tiny muted" style="margin-top:6px">Katılım DEYSIS gibi ders saati (45 dk) bazında ve yüzde olarak hesaplanır. "Kaçırabileceğin saat", dönem sonuna kalan derslerin hepsine katılırsan alt sınırın üstünde kalmak için hesaplanır. Dönem bitişi tahmini; değişirse Düzenle'den güncelle.</div></div>`;
+  <div class="card small">${sc.term.start ? `Dersler: <b>${fmtShort(sc.term.start)}</b>${sc.term.end ? ` – <b>${fmtShort(sc.term.end)}</b>` : "'dan itibaren (bitiş girilmedi)"}` : "Dönem tarihleri girilmedi"}${(sc.term.holidays || []).length ? `<div class="tiny muted" style="margin-top:4px">Tatil: ${sc.term.holidays.map((h) => `${fmtShort(h.date)} ${esc(h.label)}`).join(", ")}</div>` : ""}
+  <div class="tiny muted" style="margin-top:6px">Katılım DEYSIS gibi ders saati (45 dk) bazında ve yüzde olarak hesaplanır. "Kaçırabileceğin saat", dönem sonuna kalan derslerin hepsine katılırsan alt sınırın üstünde kalmak için hesaplanır. Dönem bitişi tahmini; değişirse Düzenle'den güncelle.</div></div>
+  ${sc.courses.length ? `<button class="btn ghost block mt" data-a="term-new">🎒 Yeni döneme geç</button>` : ""}
+  ${(sc.archive || []).length ? `<div class="section-title"><h2>Geçmiş dönemler</h2></div>${sc.archive.map((a) => `<details class="card fold"><summary class="row between"><b>${esc(a.name)}</b><span class="tiny muted">${a.courses.length} ders ›</span></summary>
+    <ul class="list-plain small" style="margin-top:8px">${a.courses.map((c) => `<li class="row between"><span>${esc(c.code || c.name)}</span><span>${c.letter ? `<b>${c.letter}</b>` : "—"}${c.credit ? ` · ${c.credit} kr` : ""}${c.att ? ` · devam ${c.att}` : ""}</span></li>`).join("")}</ul></details>`).join("")}` : ""}`;
 }
 
 function courseForm() {
@@ -2747,8 +2797,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.26";
+const APP_VERSION = "2.27";
 const CHANGELOG = [
+  { v: "2.27", t: "Ödevler ve yeni dönem", items: ["📝 <b>Ödev ve teslimler</b>: teslim tarihi + hangi gün çalışacağın; Bugün'e görev olarak gelir (Plan → Okul)", "🎒 <b>Yeni döneme geç</b>: dönemi arşivler, harf notlarını AGNO'na ekler, yeni dönemi başlatır", "Geçmiş dönemlerin notları ve devam oranları arşivde"] },
   { v: "2.26", t: "Bildirim merkezi", items: ["🔔 Her bildirim türünü ayrı ayrı aç/kapa (Ben → Bildirimler → Ayarlar)", "🤫 Sessiz saatler ve günlük bildirim sınırı (ilaç hatırlatmaları hep gelir)"] },
   { v: "2.25", t: "Gerçek süreler", items: ["⏱ Görevi bitirince <b>ne kadar sürdü?</b> diye sorar (tek dokunuş)", "Planlayıcı tahminlerini senin gerçek sürelerine göre düzeltir; Neden? ekranında görürsün", "Haftalık raporda tahmin isabetin", "İstemezsen: Bugün ekranını düzenle → Görev bitince süre sor"] },
   { v: "2.24", t: "Daha güvenli veriler", items: ["☁️ İki cihazda aynı anda değişiklik yaparsan artık biri diğerini silmez, birleştirilir", "🗂 Her hafta otomatik <b>bulut yedeği</b>; son 8 haftaya geri dönebilirsin (Ben → Veriler)", "Veri boyutu ve hata günlüğü (bir sorun olursa kopyalayıp gönder)"] },
@@ -4045,6 +4096,32 @@ const A = {
     syncPrepTasks(); save(); closeSheet(); render();
   },
   "exam-del": () => { if (!confirm("Sınav silinsin mi?")) return; S.school.exams = S.school.exams.filter((x) => x.id !== F.id); syncPrepTasks(); save(); closeSheet(); render(); },
+  "term-new": () => { F = { tname: termName(S.school.term), keep: "0", start: "", end: "" }; openSheet(termWizard, true); },
+  "term-go": () => {
+    const sc = S.school;
+    if (!confirm("Bu dönem arşivlenecek. Devam edilsin mi?")) return;
+    const graded = sc.courses.filter((c) => c.grade?.letter && +c.grade.credit > 0);
+    if (graded.length) { const r = calcGpa(graded.map((c) => c.grade), sc.prevGpa || {}); sc.prevGpa = { gpa: String(r.cum), credits: String(r.totalCredits) }; }
+    sc.archive ||= [];
+    sc.archive.unshift({ id: uid(), name: (F.tname || termName(sc.term)).trim(), term: { ...sc.term }, at: dkey(), exams: sc.exams.length,
+      courses: sc.courses.map((c) => ({ code: c.code || "", name: c.name, credit: c.grade?.credit || "", letter: c.grade?.letter || "", att: c.attend === false ? "" : attLine(c).pctTxt })) });
+    if (F.keep === "1") sc.courses.forEach((c) => { delete c.dey; c.absBase = 0; c.slots = c.slots || []; if (c.grade) { c.grade.letter = ""; c.grade.comps.forEach((x) => (x.s = "")); } });
+    else sc.courses = [];
+    sc.exams = []; sc.att = {}; sc.term = { start: F.start || null, end: F.end || null, holidays: [] };
+    syncPrepTasks(); save(); closeSheet(); UI.tab = "tasks"; UI.planTab = "okul"; render(); toast("🎒 Yeni dönem başladı");
+  },
+  "hw-new": () => { const k = dkey(); F = { course: S.school.courses[0]?.id, title: "", due: addDaysK(k, 7), time: "", date: addDaysK(k, 5), min: "60" }; openSheet(hwForm, true); },
+  "hw-edit": (el) => { const t = S.tasks.find((x) => x.id === el.dataset.id); if (!t) return; F = { id: t.id, course: t.hwCourse, title: t.title.replace(/^[^:]+: /, ""), due: t.due || "", time: t.time || "", date: t.date, min: String(t.min || 60) }; openSheet(hwForm, true); },
+  "hw-save": () => {
+    if (!F.title?.trim()) return toast("Ne olduğunu yaz");
+    const c = S.school.courses.find((x) => x.id === F.course), k = dkey();
+    const due = F.due || null, date = F.date && (!due || F.date <= due) ? F.date : due || k;
+    const data = { title: `${c ? c.code || c.name : "Ödev"}: ${cap(F.title.trim())}`, icon: "📝", cat: "ders", diff: +F.min >= 120 ? 3 : 2, type: "once", date: date < k ? k : date, due, time: F.time || "", min: +F.min || 60, hwCourse: F.course, imp: 1 };
+    if (F.id) Object.assign(S.tasks.find((x) => x.id === F.id), data);
+    else S.tasks.push({ id: uid(), createdAt: k, days: [], goal: null, deletedAt: null, doneAt: null, ...data });
+    _plan = null; save(); closeSheet(); render(); toast("Kaydedildi ✓");
+  },
+  "hw-del": () => { const t = S.tasks.find((x) => x.id === F.id); if (t) t.deletedAt = dkey(); save(); closeSheet(); render(); },
   "term-edit": () => { F = { start: S.school.term.start || "", end: S.school.term.end || "" }; openSheet(termForm); },
   "term-save": () => { S.school.term.start = F.start || null; S.school.term.end = F.end || null; save(); closeSheet(); render(); },
   "persona-open": () => {
@@ -4412,7 +4489,7 @@ document.addEventListener("input", (e) => {
   if (t.dataset.gp) {
     const [cid, f] = t.dataset.gp.split("."), v = t.value.replace(",", ".");
     if (cid === "prev") S.school.prevGpa[f] = v; else { const c = S.school.courses.find((x) => x.id === cid); if (c) gradeOf(c)[f] = v; }
-    save();
+    save(); const o = document.getElementById("gpa-out"); if (o) o.innerHTML = gpaOut(gpaNow());
   }
   if (t.dataset.mv) { F.mvOver ||= {}; F.mvOver[t.dataset.mv] = t.value; }
   if (t.dataset.ti !== undefined && F.items) F.items[+t.dataset.ti].title = t.value;
@@ -4430,7 +4507,6 @@ document.addEventListener("input", (e) => {
   }
 });
 document.addEventListener("change", (e) => {
-  if (e.target.dataset?.gp) { rerenderSheet(); return; }
   if (e.target.id !== "import-file") return;
   const file = e.target.files[0];
   if (!file) return;
