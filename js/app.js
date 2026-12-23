@@ -943,6 +943,69 @@ async function vaultSetPin(pin) {
   const salt = S.free.encSalt || (S.free.encSalt = newSalt());
   await remember(await deriveKey(pin, salt), salt);
 }
+/* ----- Geçmişi düzelt: unutulan işaretlemeler ----- */
+const PAST_DAYS = 7;
+const pastOk = (k) => k < dkey() && k >= addDays(dkey(), -PAST_DAYS) && k >= S.createdAt;
+const pastTasks = (k) => S.tasks.filter((t) => !t.deletedAt && scheduledOn(t, k) && (t.type !== "once" || !t.doneAt || t.doneAt === k));
+function markPast(id, k) {
+  const t = S.tasks.find((x) => x.id === id);
+  if (!t || !pastOk(k)) return;
+  S.completions[k] ||= {}; S.goldGiven[k] ||= {};
+  if (S.completions[k][id] !== undefined) return;
+  _streak = null;
+  const wasOk = (() => { const d = dayStat(k); return d.s > 0 && d.d / d.s >= 0.6; })();
+  const xp = Math.round(DIFFS[t.diff].xp * multiplier()), g = Math.ceil(xp / 2);
+  S.completions[k][id] = xp; S.goldGiven[k][id] = g;
+  addStat(CAT_STAT[t.cat] || "duzen", xp);
+  if (t.goalStep) { const f = findStep(t.goalStep); if (f && !f.s.done) { f.s.done = Date.now(); f.s.via = "task"; } }
+  if (t.examId) applyStudy(t, k, false);
+  S.stats.tasksDone++;
+  if (t.type === "once") t.doneAt = k;
+  S.xp += xp; S.gold += g; S.xpDay ||= {}; S.xpDay[k] = (S.xpDay[k] || 0) + xp;
+  const ds = dayStat(k), nowOk = ds.s > 0 && ds.d / ds.s >= 0.6;
+  const notes = [];
+  if (!wasOk && nowOk) {
+    S.pastRefund ||= {}; const R = (S.pastRefund[k] = {});
+    if (S.penaltyDays[k]) { S.gold += S.penaltyDays[k]; R.gold = S.penaltyDays[k]; notes.push(`ceza iade +${S.penaltyDays[k]} altın`); delete S.penaltyDays[k]; }
+    if (S.shieldDays[k] && S.shields < 2) { delete S.shieldDays[k]; S.shields++; R.shield = 1; notes.push("kalkanın geri geldi"); }
+  }
+  if (ds.s >= 3 && ds.d === ds.s && !S.stats.perfectDates[k]) { S.stats.perfectDates[k] = 1; S.stats.perfectDays++; S.xp += 25; S.gold += 10; notes.push("💯 kusursuz gün"); }
+  _streak = null;
+  const st = streakInfo(); if (st.total > S.stats.bestStreak) S.stats.bestStreak = st.total;
+  save();
+  toast(`✓ ${fmtShort(k)}: ${t.title} · +${xp} XP${notes.length ? " · " + notes.join(", ") : ""}`);
+}
+function pastMissing() {
+  const out = [];
+  for (let i = 1; i <= 3; i++) {
+    const k = addDays(dkey(), -i); if (!pastOk(k)) break;
+    const comp = S.completions[k] || {}, miss = pastTasks(k).filter((t) => comp[t.id] === undefined);
+    if (miss.length) out.push({ k, n: miss.length });
+  }
+  return out;
+}
+function pastCard() {
+  if (S.prefs.pastSeen === dkey()) return "";
+  const m = pastMissing(); if (!m.length) return "";
+  const y = m[0], total = m.reduce((a, x) => a + x.n, 0);
+  const when = y.k === addDays(dkey(), -1) ? "Dün" : fmtShort(y.k);
+  return `<div class="card mt"><b class="small">🕰 İşaretlemeyi unuttun mu?</b><div class="tiny muted" style="margin:4px 0 10px">${when}${m.length > 1 ? " ve öncesinde" : ""} ${total} görev işaretsiz kaldı. Yaptıysan şimdi işaretle; XP'n ve serin geri gelir.</div>
+  <div class="row"><button class="btn sm grow" data-a="past-open">Geçmişi düzelt</button><button class="btn sm ghost grow" data-a="past-dismiss">Yapmadım</button></div></div>`;
+}
+function pastView() {
+  const days = Array.from({ length: PAST_DAYS }, (_, i) => addDays(dkey(), -(i + 1))).filter(pastOk);
+  const blocks = days.map((k) => {
+    const comp = S.completions[k] || {}, list = pastTasks(k);
+    if (!list.length) return "";
+    const ds = dayStat(k), pct = ds.s ? Math.round((ds.d / ds.s) * 100) : 0;
+    return `<div class="section-title"><h2>${k === addDays(dkey(), -1) ? "Dün" : fmtShort(k) + " " + DAYS[wday(k)]}</h2><span class="small ${pct >= 60 ? "green" : "muted"}">${ds.d}/${ds.s}${pct >= 60 ? " ✓" : ""}</span></div>
+    ${list.map((t) => { const done = comp[t.id] !== undefined; return `<button class="quest ${done ? "done" : ""}" data-a="past-tog" data-id="${t.id}" data-k="${k}" style="width:100%;text-align:left;color:var(--ink)"><div class="bar" style="background:${CATS[t.cat]?.color}"></div><div class="ic">${t.icon || CATS[t.cat]?.icon || "•"}</div><div class="grow"><div class="t">${esc(t.title)}</div>${t.time ? `<div class="meta"><span>⏰ ${esc(t.time)}</span></div>` : ""}</div><div class="check">${done ? "✓" : ""}</div></button>`; }).join("")}`;
+  }).join("");
+  return `<div class="row between"><h2>Geçmişi düzelt</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Son ${PAST_DAYS} günde yapıp işaretlemeyi unuttuğun görevlere dokun. O günün yüzdesi, serin, kalkanın ve (ceza modundaysan) kesilen altın ona göre düzelir. Yanlış dokunursan tekrar dokunup geri al.</p>
+  ${blocks || `<div class="card small muted">Son ${PAST_DAYS} günde işaretlenecek görev yok.</div>`}
+  <p class="tiny muted mt">Antrenman ve koşuları Gelişim sekmesinden tarih seçerek ekleyebilirsin.</p><div style="height:16px"></div>`;
+}
 /* ----- Haftalık meydan okumalar ----- */
 const CH_TEMPLATES = [
   { id: "won5", t: "5 gün planının %60'ını bitir", ic: "✅", xp: 80, ok: () => true, val: (w) => w.won, target: 5 },
@@ -1179,7 +1242,7 @@ function agendaFor(k) {
   const tasks = k === dkey() ? todaysTasks(k) : S.tasks.filter((t) => !t.deletedAt && scheduledOn(t, k));
   for (const t of tasks) {
     const done = comp[t.id] !== undefined;
-    items.push({ t: t.time || "99:99", html: k === dkey() ? questHtml(t, comp[t.id]) : `<div class="quest ${done ? "done" : ""}" ${done && k < dkey() ? `data-a="undo-task" data-id="${t.id}" data-k="${k}"` : ""}><div class="bar" style="background:${CATS[t.cat]?.color}"></div><div class="ic">${t.icon}</div><div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${done && k < dkey() ? `<span class="muted">dokun → geri al</span>` : ""}</div></div>${done ? `<div class="check">✓</div>` : k >= dkey() ? `<button class="qmenu" data-a="task-menu" data-id="${t.id}" aria-label="Seçenekler">⋯</button>` : ""}</div>` });
+    items.push({ t: t.time || "99:99", html: k === dkey() ? questHtml(t, comp[t.id]) : `<div class="quest ${done ? "done" : ""}" ${done && k < dkey() ? `data-a="undo-task" data-id="${t.id}" data-k="${k}"` : !done && pastOk(k) ? `data-a="past-tog" data-id="${t.id}" data-k="${k}"` : ""}><div class="bar" style="background:${CATS[t.cat]?.color}"></div><div class="ic">${t.icon}</div><div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span>${t.time ? `<span>⏰ ${esc(t.time)}</span>` : ""}${done && k < dkey() ? `<span class="muted">dokun → geri al</span>` : !done && pastOk(k) ? `<span class="muted">yaptıysan dokun → işaretle</span>` : ""}</div></div>${done ? `<div class="check">✓</div>` : k >= dkey() ? `<button class="qmenu" data-a="task-menu" data-id="${t.id}" aria-label="Seçenekler">⋯</button>` : ""}</div>` });
   }
   if (isTrainingDay(k) && S.fitness.program) {
     const p = S.fitness.program, s = sessionOn(k);
@@ -1208,7 +1271,7 @@ function planWeek() {
     <button class="icon-btn" data-a="wk" data-v="7" aria-label="Sonraki hafta">›</button></div>
   <div class="daystrip mt">${days.map((k) => `<button data-a="pday" data-k="${k}" class="${k === sel ? "on" : ""} ${k === today ? "today" : ""}"><span>${DAYS[wday(k)]}</span><b>${parseKey(k).getDate()}</b><em>${dots(k)}</em></button>`).join("")}</div>
   ${sel !== today ? `<button class="btn sm ghost mt" data-a="pday" data-k="${today}">Bugüne dön</button>` : ""}
-  <div class="section-title"><h2>${sel === today ? "Bugün" : fmtDate(sel)}</h2></div>
+  <div class="section-title"><h2>${sel === today ? "Bugün" : fmtDate(sel)}</h2>${sel < today && pastOk(sel) ? `<button class="btn sm ghost" data-a="past-open">🕰 Geçmişi düzelt</button>` : ""}</div>
   ${agenda || `<div class="card empty">Bu gün için bir şey yok.</div>`}
   ${sel >= today ? `<button class="btn ghost block mt" data-a="add-on-day" data-v="${sel}">＋ ${sel === today ? "Bugüne" : DAYS_LONG[wday(sel)] + " gününe"} görev ekle</button>` : ""}`;
 }
@@ -1467,6 +1530,7 @@ function backupView() {
 /* ----- Bugün düzeni ----- */
 const TODAY_BLOCKS = [
   ["room", "🧍 Karakter ve oda", "Karakterin, level, seri, altın"],
+  ["past", "🕰 Unutulan işaretlemeler", "Dün işaretsiz kalan görevler"],
   ["nudge", "⏳ Gün sonu uyarısı", "Akşam kalan görev hatırlatması"],
   ["focus", "🎧 Odak sayacı", "Sadece odak modu açıkken"],
   ["workout", "🏋️ Antrenman", "Sadece antrenman günlerinde"],
@@ -1574,7 +1638,7 @@ function renderToday() {
     roomMini: `<div class="card row mt" style="gap:12px"><div class="grow"><div class="row between"><span class="title-badge">LV ${li.level} · ${titleOf(li.level)}</span><span class="tiny muted">${li.into}/${li.need} XP</span></div>${xpBlocks(li.pct)}<div class="tiny muted">Seri ${st.total} · Altın ${S.gold}${S.me?.penalty ? "" : ` · Kalkan ${S.shields}`}</div></div></div>`,
     report: reportCard(), focusweek: focusOfWeek(), pet: petAdoptCard(), nudge, sleep: sleepCard(), ibadet: ibadetCard(), focus: focusCard,
     goalsug: goalSuggestCard(), barrier: barNudgeCard(), meds: medsCard(), workout: workoutCard, free: !S.freeEnc && freeEnsure() && freeCheckinCard(), school: todaySchool(),
-    life: lifeAlertsCard(), energy: energyCard(), challenge: challengeCard(),
+    life: lifeAlertsCard(), energy: energyCard(), past: pastCard(), challenge: challengeCard(),
     plan: `${planSection()}
   ${ds.s ? `<div class="row between tiny muted" style="margin:10px 2px 4px"><span>Bugün</span><b class="${doneCount === ds.s ? "green" : ""}">${doneCount}/${ds.s}</b></div><div class="daybar" style="margin:0 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}`,
     chores: (() => { const due = S.chores.filter((c) => choreState(c).status !== "ok"); return due.length ? `<div class="section-title"><h2>Sorumluluklar</h2><span class="small muted">${due.length}</span></div>${due.map((c) => choreRow(c, true)).join("")}` : ""; })(),
@@ -2908,8 +2972,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.29";
+const APP_VERSION = "2.30";
 const CHANGELOG = [
+  { v: "2.30", t: "Geçmişi düzelt", items: ["🕰 Yapıp işaretlemeyi unuttuğun görevleri <b>son 7 gün</b> için sonradan işaretle", "Bugün'de \"İşaretlemeyi unuttun mu?\" kartı; Plan'da geçmiş bir güne dokunup da işaretleyebilirsin", "Gün %60'ı geçerse serin geri gelir; harcanan kalkan ya da kesilen ceza altını iade edilir"] },
   { v: "2.29", t: "Gizlilik ve okunabilirlik", items: ["🔐 Özgürlük'te PIN koyarsan kayıtların buluta gitmeden önce telefonunda <b>şifrelenir</b>; yeni PIN'ler 6 haneli", "📨 Yeni proje türleri: <b>Başvurular</b>, <b>Prodüksiyon / Tiyatro</b>, <b>Sponsorluk</b>", "🔤 Ayarlar → Yazı tipi: <b>Okunaklı</b> (küçük yazılar normal yazı tipiyle)", "Ekran okuyucu (VoiceOver) etiketleri"] },
   { v: "2.28", t: "Meydan okumalar ve enerji", items: ["🏆 Her hafta sana göre seçilen 3 <b>meydan okuma</b> (Pazartesi Bugün'de, ilerleme raporda)", "⚡ Günde 3 kez tek dokunuşla <b>enerji</b>: 10 kayıttan sonra planlayıcı zor işleri senin gerçek enerjik saatlerine koyar", "⚖️ XP dengesi: ilaç, kayıt, fatura, evcil hayvan gibi küçük ödüllerin günlük tavanı var; asıl XP görevlerden gelir"] },
   { v: "2.27", t: "Ödevler ve yeni dönem", items: ["📝 <b>Ödev ve teslimler</b>: teslim tarihi + hangi gün çalışacağın; Bugün'e görev olarak gelir (Plan → Okul)", "🎒 <b>Yeni döneme geç</b>: dönemi arşivler, harf notlarını AGNO'na ekler, yeni dönemi başlatır", "Geçmiş dönemlerin notları ve devam oranları arşivde"] },
@@ -4180,6 +4245,21 @@ const A = {
       S = normalize(data); S.meta.updatedAt = Date.now(); saveLocal(); await cloudPush();
       closeSheet(); render(); toast("↩︎ Yedeğe dönüldü");
     } catch (e) { toast(e.message); }
+  },
+  "past-open": () => openSheet(pastView, true),
+  "past-dismiss": () => { S.prefs.pastSeen = dkey(); save(); render(); },
+  "past-tog": (el) => {
+    const { id, k } = el.dataset;
+    if ((S.completions[k] || {})[id] !== undefined) {
+      toggleTask(id, k);
+      const R = S.pastRefund?.[k], ds = dayStat(k);
+      if (R && !(ds.s > 0 && ds.d / ds.s >= 0.6)) {
+        if (R.shield) { S.shields = Math.max(0, S.shields - 1); S.shieldDays[k] = 1; }
+        if (R.gold) { S.gold = Math.max(0, S.gold - R.gold); S.penaltyDays[k] = R.gold; }
+        delete S.pastRefund[k]; _streak = null; save();
+      }
+    } else markPast(id, k);
+    rerenderSheet(); render();
   },
   "ch-claim": (el) => {
     const ws = weekStartOf(dkey()), x = S.challenges?.[ws]?.find((c) => c.id === el.dataset.id), c = challenges().find((c) => c.id === el.dataset.id);
