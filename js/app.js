@@ -944,6 +944,26 @@ async function vaultSetPin(pin) {
   const salt = S.free.encSalt || (S.free.encSalt = newSalt());
   await remember(await deriveKey(pin, salt), salt);
 }
+/* ----- "Yaptım, zaten bitti": plandaki bir görevi bugün ya da geçmiş bir güne tamamlandı yaz ----- */
+function didView() {
+  const t = S.tasks.find((x) => x.id === F.mid); if (!t) return "";
+  const days = Array.from({ length: PAST_DAYS + 1 }, (_, i) => addDays(dkey(), -i)).filter((k) => k === dkey() || pastOk(k));
+  const lbl = (k, i) => (i === 0 ? "Bugün" : i === 1 ? "Dün" : `${DAYS[wday(k)]} ${parseKey(k).getDate()}`);
+  const doneOn = (k) => (S.completions[k] || {})[t.id] !== undefined;
+  return `<div class="row between"><h2>✅ Ne zaman yaptın?</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted"><b>${esc(t.title)}</b>${t.type === "once" ? "" : " · tekrar eden görev: seçtiğin gün için tamamlandı sayılır"}</p>
+  <div class="seg grid4">${days.map((k, i) => `<button data-a="task-did-on" data-v="${k}" ${doneOn(k) ? "disabled" : ""}>${lbl(k, i)}${doneOn(k) ? " ✓" : ""}</button>`).join("")}</div>
+  ${t.type === "once" ? `<button class="btn ghost block mt" data-a="task-did-old"><b>Daha önce yaptım</b></button><p class="tiny muted">Bir haftadan eski: görev tamamlandı olarak kapanır ama XP ve seri değişmez.</p>` : ""}
+  <p class="tiny muted mt">Bugün ya da son ${PAST_DAYS} gün için o günün XP'si, yüzdesi ve serin güncellenir.</p><div style="height:12px"></div>`;
+}
+function didOn(id, k) {
+  const t = S.tasks.find((x) => x.id === id); if (!t) return;
+  if (t.type === "once") t.date = k;
+  else if (!scheduledOn(t, k)) { S.extras ||= {}; (S.extras[k] ||= {})[t.id] = 1; if (S.skips?.[k]?.[t.id]) delete S.skips[k][t.id]; }
+  _plan = null;
+  if (k === dkey()) { UI.noUndo = true; toggleTask(id, k); UI.noUndo = false; }
+  else markPast(id, k);
+}
 /* ----- Hızlı işaretleme (akşam bildirimi buraya açar) ----- */
 function quickView() {
   const k = dkey(), comp = S.completions[k] || {};
@@ -1708,7 +1728,7 @@ function planTasks() {
         <div class="bar" style="background:${CATS[t.cat]?.color}"></div>
         <div class="ic">${t.icon}</div>
         <div class="grow"><div class="t">${esc(t.title)}</div><div class="meta"><span class="diff d${t.diff}">${DIFFS[t.diff].label}</span><span>${CATS[t.cat].label}</span><span>${schedText(t)}</span>${t.due ? `<span>⏳ ${fmtShort(t.due)}</span>` : ""}</div></div>
-        <button class="qmenu" data-a="task-menu" data-id="${t.id}" aria-label="Seçenekler">⋯</button></div>`).join("");
+        ${type === "once" ? `<button class="qmenu" data-a="task-did" data-id="${t.id}" aria-label="Yaptım" title="Yaptım" style="color:var(--ok);font-size:20px">✓</button>` : ""}<button class="qmenu" data-a="task-menu" data-id="${t.id}" aria-label="Seçenekler">⋯</button></div>`).join("");
   };
   const doneOnce = active.filter((t) => t.type === "once" && t.doneAt).length;
   return `${active.length ? group("daily", "Her gün") + group("weekly", "Belirli günler") + group("range", "Sınav hazırlığı") + group("once", "Tek seferlik") : `<div class="card empty mt"><div class="e">🗡️</div>Henüz görev yok.</div>`}
@@ -2920,6 +2940,7 @@ function taskMenuView() {
   return `<div class="row between"><h2 style="font-size:18px">${esc(t.title)}</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
   <p class="small muted">${rep ? (t.type === "daily" ? "Her gün tekrar ediyor" : t.type === "weekly" ? "Belirli günlerde tekrar ediyor" : "Sınav hazırlığı") : "Tek seferlik"}</p>
   <div class="stack mt">
+    ${(S.completions[dkey()] || {})[t.id] !== undefined || (t.type === "once" && t.doneAt) ? "" : `<button class="btn opt ghost block" data-a="task-did" style="border-color:var(--ok)"><b>✅ Yaptım, zaten bitti</b><span class="small muted">Bugün ya da geçmiş bir gün yaptıysan işaretle; o günün XP'si ve serisi ona göre yazılır.</span></button>`}
     ${scheduledOn(t, dkey()) || (t.type === "once" && t.date < dkey() && !t.doneAt) ? "" : `<button class="btn opt ghost block" data-a="task-move" data-v="${dkey()}"><b>☀️ Bugüne ekle</b><span class="small muted">${rep ? "Tekrarı bozulmaz; bugün ekstra olarak da yaparsın." : "Bugünün listesine alınır."}</span></button>`}
     <button class="btn opt ghost block" data-a="task-pickday"><b>🗓 Başka bir güne koy</b><span class="small muted">${rep ? "Seçtiğin güne ekstra olarak eklenir." : "Seçtiğin günün listesine taşınır."}</span></button>
     ${scheduledOn(t, dkey()) && rep ? `<button class="btn opt ghost block" data-a="task-skip"><b>⏭ Bugünlük atla</b><span class="small muted">Sadece bugün listeden kalkar, kaçırılmış sayılmaz. Yarın yine gelir.</span></button>` : ""}
@@ -2996,8 +3017,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.31";
+const APP_VERSION = "2.32";
 const CHANGELOG = [
+  { v: "2.32", t: "Yaptım, zaten bitti", items: ["✅ Plan'daki bir görevi Bugün'e eklemeden <b>yaptım</b> diye işaretle: görevin ⋯ menüsünde ya da tek seferlik görevlerin yanındaki ✓ ile", "Ne zaman yaptığını seç (bugün ya da son 7 gün); XP ve seri o güne yazılır", "Daha eski işler: \"Daha önce yaptım\" ile sadece kapanır"] },
   { v: "2.31", t: "Hızlı işaretleme", items: ["✓ Akşam bildirimine dokununca <b>Bugün neleri yaptın?</b> listesi açılır: yaptıklarına dokun, bitti", "Sabah bildirimi dün işaretsiz kalan görev varsa söyler; dokununca Geçmişi düzelt açılır", "Bugün ekranında da ✓ Hızlı işaretle butonu var"] },
   { v: "2.30", t: "Geçmişi düzelt", items: ["🕰 Yapıp işaretlemeyi unuttuğun görevleri <b>son 7 gün</b> için sonradan işaretle", "Bugün'de \"İşaretlemeyi unuttun mu?\" kartı; Plan'da geçmiş bir güne dokunup da işaretleyebilirsin", "Gün %60'ı geçerse serin geri gelir; harcanan kalkan ya da kesilen ceza altını iade edilir"] },
   { v: "2.29", t: "Gizlilik ve okunabilirlik", items: ["🔐 Özgürlük'te PIN koyarsan kayıtların buluta gitmeden önce telefonunda <b>şifrelenir</b>; yeni PIN'ler 6 haneli", "📨 Yeni proje türleri: <b>Başvurular</b>, <b>Prodüksiyon / Tiyatro</b>, <b>Sponsorluk</b>", "🔤 Ayarlar → Yazı tipi: <b>Okunaklı</b> (küçük yazılar normal yazı tipiyle)", "Ekran okuyucu (VoiceOver) etiketleri"] },
@@ -3471,6 +3493,13 @@ const A = {
     if (t.type === "once") { t.date = k; } else { if (scheduledOn(t, k)) { closeSheet(); return toast("Bu görev o gün zaten var"); } S.extras ||= {}; (S.extras[k] ||= {})[t.id] = 1; if (S.skips?.[k]?.[t.id]) delete S.skips[k][t.id]; }
     _plan = null; closeSheet(); save(); render();
     toast(k === dkey() ? "Bugüne eklendi ☀️" : `${fmtDate(k).split(" ").slice(0, 2).join(" ")} gününe kondu 🗓`);
+  },
+  "task-did": (el) => { F = { mid: el.dataset.id || F.mid }; openSheet(didView); },
+  "task-did-on": (el) => { const id = F.mid; closeSheet(); didOn(id, el.dataset.v); render(); },
+  "task-did-old": () => {
+    const t = S.tasks.find((x) => x.id === F.mid); if (!t) return;
+    t.doneAt = t.date < addDays(dkey(), -PAST_DAYS) ? t.date : addDays(dkey(), -(PAST_DAYS + 1)); _plan = null;
+    closeSheet(); save(); render(); toast(`✓ ${t.title} tamamlandı olarak kapandı`);
   },
   "task-pickday": () => { F = { mid: F.mid, pick: "" }; openSheet(pickDayView); },
   "task-move-pick": () => A["task-move"]({ dataset: {} }),
