@@ -396,7 +396,9 @@ async function tick() {
       if (bills.length) parts.push(`🧾 Ödeme: ${bills.slice(0, 3).join(", ")}.`);
       const gar = garageAlerts(st, t.day);
       if (gar.length) parts.push(`🏍️ ${gar.slice(0, 2).join(", ")}.`);
-      await sendTo(row.user_id, { title: `☀️ Günaydın${name}!`, body: parts.join(" "), tag: "morning" }, "morning");
+      const yd = todayInfo(st, addDay(t.day, -1)), ymiss = yd.left.filter((x) => x.type !== "once" || x.date === addDay(t.day, -1)).length;
+      if (ymiss > 0 && (st.createdAt || "") < t.day) parts.push(`🕰 Dün ${ymiss} görev işaretsiz kaldı; yaptıysan dokun, işaretle.`);
+      await sendTo(row.user_id, { title: `☀️ Günaydın${name}!`, body: parts.join(" "), tag: "morning", url: ymiss > 0 ? "./?q=past" : "./" }, "morning");
     }
     if (cfg.eveningOn && inWin(cfg.evening) && info.total > 0 && await once(row.user_id, "evening", t.day)) {
       const leftCount = info.total - info.done;
@@ -405,8 +407,8 @@ async function tick() {
         const names = [...(info.workout ? ["Antrenman"] : []), ...info.left.map((x) => x.title)].slice(0, 3).join(", ");
         await sendTo(row.user_id, {
           title: need > 0 ? `🔥 Serin tehlikede! ${need} görev daha` : `⏳ ${leftCount} görevin kaldı`,
-          body: `${names}${leftCount > 3 ? "…" : ""}${need > 0 ? " — seriyi korumak için bitir." : " — kusursuz gün hâlâ mümkün!"}`,
-          tag: "evening",
+          body: `${names}${leftCount > 3 ? "…" : ""}${need > 0 ? " — seriyi korumak için bitir." : " — kusursuz gün hâlâ mümkün!"} Yaptıysan dokun, tek listede işaretle.`,
+          tag: "evening", url: "./?q=done",
         }, "evening");
       }
     }

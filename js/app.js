@@ -411,6 +411,7 @@ function toggleTask(id, k = dkey()) {
 let undoTimer = null;
 function showUndo(t, k) {
   hideUndo();
+  if (UI.noUndo) return;
   const el = document.createElement("div");
   el.id = "undo-bar";
   const ask = S.prefs.askDur !== false && t.cat !== "spor";
@@ -942,6 +943,28 @@ const pinLen = () => (F.setPin ? 6 : S.freeEnc ? S.freeEnc.len || 4 : S.free?.pi
 async function vaultSetPin(pin) {
   const salt = S.free.encSalt || (S.free.encSalt = newSalt());
   await remember(await deriveKey(pin, salt), salt);
+}
+/* ----- Hızlı işaretleme (akşam bildirimi buraya açar) ----- */
+function quickView() {
+  const k = dkey(), comp = S.completions[k] || {};
+  const list = todaysTasks(k).filter((t) => t.type !== "once" || !t.doneAt || t.doneAt === k);
+  const left = list.filter((t) => comp[t.id] === undefined).length, ds = dayStat(k);
+  const past = pastMissing();
+  const row = (t, kk, done) => `<button class="quest ${done ? "done" : ""}" data-a="quick-tog" data-id="${t.id}" data-k="${kk}" style="width:100%;text-align:left;color:var(--ink);min-height:64px"><div class="bar" style="background:${CATS[t.cat]?.color}"></div><div class="ic">${t.icon || CATS[t.cat]?.icon || "•"}</div><div class="grow"><div class="t">${esc(t.title)}</div>${t.time ? `<div class="meta"><span>⏰ ${esc(t.time)}</span></div>` : ""}</div><div class="check">${done ? "✓" : ""}</div></button>`;
+  return `<div class="row between"><h2>Bugün neleri yaptın?</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Yaptıklarına dokun, hepsi bu kadar. Yanlış dokunursan tekrar dokun.</p>
+  <div class="card row between"><b>${ds.d}/${ds.s}</b><span class="small ${ds.s && ds.d / ds.s >= 0.6 ? "green" : "muted"}">${ds.s && ds.d / ds.s >= 0.6 ? "Seri güvende ✓" : `Seri için ${Math.max(0, Math.ceil(ds.s * 0.6) - ds.d)} görev daha`}</span></div>
+  ${list.sort((a, b) => (comp[a.id] !== undefined) - (comp[b.id] !== undefined)).map((t) => row(t, k, comp[t.id] !== undefined)).join("") || `<div class="card small muted">Bugün için görev yok.</div>`}
+  ${isTrainingDay(k) && !sessionOn(k) ? `<p class="tiny muted">Antrenmanı Gelişim sekmesinden kaydedebilirsin.</p>` : ""}
+  ${past.length ? `<button class="btn ghost block mt" data-a="past-open">🕰 Önceki günlerde ${past.reduce((a, x) => a + x.n, 0)} işaretsiz görev var</button>` : ""}
+  <button class="btn block mt2" data-a="close-sheet">${left ? "Şimdilik bu kadar" : "Bitti 🎉"}</button><div style="height:16px"></div>`;
+}
+function handleGo(url) {
+  const q = new URL(url, location.href).searchParams.get("q");
+  if (!q || !S?.onboarded) return;
+  UI.tab = "today"; render();
+  if (q === "done") openSheet(quickView, true);
+  else if (q === "past") openSheet(pastView, true);
 }
 /* ----- Geçmişi düzelt: unutulan işaretlemeler ----- */
 const PAST_DAYS = 7;
@@ -1647,6 +1670,7 @@ function renderToday() {
   ${!S.me?.done ? `<div class="card mt accent"><div class="label" style="color:var(--acc)">Karakter Oluşturma</div><b class="px-font" style="font-size:17px">Seni tanıyalım</b>
     <p class="small muted" style="margin:6px 0 10px">~10 dakikalık test: sınıfın, zayıf noktan, sana özel XP kuralları ve öneriler.${S.meDraft ? " Kaldığın yerden devam edebilirsin." : ""}</p>
     <button class="btn sm" data-a="persona-open">${S.meDraft ? "Devam et" : "Teste başla"}</button></div>` : ""}`)}
+  <button class="btn ghost block mt" data-a="quick-open">✓ Hızlı işaretle</button>
   <div class="row mt">
     <button class="btn ghost grow" data-a="focus-open">Odak modu</button>
     <button class="btn ghost grow" data-a="add-task" data-v="repeat">＋ Tekrar eden görev</button>
@@ -2972,8 +2996,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.30";
+const APP_VERSION = "2.31";
 const CHANGELOG = [
+  { v: "2.31", t: "Hızlı işaretleme", items: ["✓ Akşam bildirimine dokununca <b>Bugün neleri yaptın?</b> listesi açılır: yaptıklarına dokun, bitti", "Sabah bildirimi dün işaretsiz kalan görev varsa söyler; dokununca Geçmişi düzelt açılır", "Bugün ekranında da ✓ Hızlı işaretle butonu var"] },
   { v: "2.30", t: "Geçmişi düzelt", items: ["🕰 Yapıp işaretlemeyi unuttuğun görevleri <b>son 7 gün</b> için sonradan işaretle", "Bugün'de \"İşaretlemeyi unuttun mu?\" kartı; Plan'da geçmiş bir güne dokunup da işaretleyebilirsin", "Gün %60'ı geçerse serin geri gelir; harcanan kalkan ya da kesilen ceza altını iade edilir"] },
   { v: "2.29", t: "Gizlilik ve okunabilirlik", items: ["🔐 Özgürlük'te PIN koyarsan kayıtların buluta gitmeden önce telefonunda <b>şifrelenir</b>; yeni PIN'ler 6 haneli", "📨 Yeni proje türleri: <b>Başvurular</b>, <b>Prodüksiyon / Tiyatro</b>, <b>Sponsorluk</b>", "🔤 Ayarlar → Yazı tipi: <b>Okunaklı</b> (küçük yazılar normal yazı tipiyle)", "Ekran okuyucu (VoiceOver) etiketleri"] },
   { v: "2.28", t: "Meydan okumalar ve enerji", items: ["🏆 Her hafta sana göre seçilen 3 <b>meydan okuma</b> (Pazartesi Bugün'de, ilerleme raporda)", "⚡ Günde 3 kez tek dokunuşla <b>enerji</b>: 10 kayıttan sonra planlayıcı zor işleri senin gerçek enerjik saatlerine koyar", "⚖️ XP dengesi: ilaç, kayıt, fatura, evcil hayvan gibi küçük ödüllerin günlük tavanı var; asıl XP görevlerden gelir"] },
@@ -4247,6 +4272,12 @@ const A = {
     } catch (e) { toast(e.message); }
   },
   "past-open": () => openSheet(pastView, true),
+  "quick-open": () => openSheet(quickView, true),
+  "quick-tog": (el) => {
+    const { id, k } = el.dataset;
+    UI.noUndo = true; toggleTask(id, k); UI.noUndo = false;
+    rerenderSheet();
+  },
   "past-dismiss": () => { S.prefs.pastSeen = dkey(); save(); render(); },
   "past-tog": (el) => {
     const { id, k } = el.dataset;
@@ -4795,6 +4826,8 @@ initCloud({ get: () => S, apply: applyRemote, persist: saveLocal, outbound: vaul
 } });
 setInterval(() => { if (!document.hidden) pullInbox(); }, 60000);
 setTimeout(() => backupIfDue(S), 15000);
+if (new URLSearchParams(location.search).get("q")) { const u = location.href; history.replaceState(null, "", location.pathname); setTimeout(() => handleGo(u), 600); }
+navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.go) handleGo(e.data.go); });
 if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
 render();
 if (S.fitness.active) openSheet(sessionView, true);

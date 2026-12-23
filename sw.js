@@ -1,5 +1,5 @@
 // Bir Ben service worker: önce ağ, çevrimdışıyken önbellek.
-const CACHE = "birben-v41";
+const CACHE = "birben-v42";
 const SHELL = [
   "./",
   "./index.html",
@@ -67,8 +67,9 @@ self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   e.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
-      for (const c of list) if ("focus" in c) return c.focus();
-      return self.clients.openWindow(e.notification.data?.url || "./");
+      const url = e.notification.data?.url || "./";
+      for (const c of list) if ("focus" in c) { c.postMessage({ go: url }); return c.focus(); }
+      return self.clients.openWindow(url);
     })
   );
 });
