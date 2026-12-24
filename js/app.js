@@ -1402,8 +1402,10 @@ function freeCheckinForm() {
   const fr = S.free, k = F.day;
   const step = (key, unit) => `<div class="row" style="gap:10px"><button class="btn ghost" data-a="step" data-k="${key}" data-v="-1" style="width:52px">−</button>
     <div class="px-font center" style="font-size:30px;font-weight:700;min-width:70px">${F[key] ?? 0}</div><button class="btn ghost" data-a="step" data-k="${key}" data-v="1" style="width:52px">＋</button><span class="muted small">${unit}</span></div>`;
-  return `<div class="row between"><div><div class="label">${k === dkey() ? "Bugün" : fmtDate(k)}</div><h2 style="margin-top:4px">Gün sonu girişi</h2></div><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
-  <p class="small muted">Dürüst giriş her zaman XP kazandırır. Hedefi tutturamadıysan da yaz; veri seni ilerletir, ceza yok.</p>
+  const urges = fr.urges.map((u, i) => ({ ...u, i })).filter((u) => u.day === k);
+  return `<div class="row between"><div><div class="label">${k === dkey() ? "Bugün" : k === addDaysK(dkey(), -1) ? "Dün · " + fmtDate(k) : fmtDate(k)}</div><h2 style="margin-top:4px">${k === dkey() ? "Gün sonu girişi" : fr.log[k] ? "Girişi düzelt" : "Geçmiş gün girişi"}</h2></div><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Dürüst giriş her zaman XP kazandırır. Hedefi tutturamadıysan da yaz; veri seni ilerletir, ceza yok.${k !== dkey() ? " Geçmiş bir günü değiştirirsen serilerin ve istatistiklerin ona göre yeniden hesaplanır." : ""}</p>
+  ${urges.length ? `<div class="card mt"><div class="label">Bu günün 🆘 kayıtları</div>${urges.map((u) => `<div class="row between" style="padding:8px 0;border-bottom:1px solid var(--line)"><span class="small">${TRACKERS[u.tracker]?.icon || ""} ${esc(tl(u.tracker))} · ${new Date(u.t).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })} · <b class="${u.resisted ? "green" : "red"}">${u.resisted ? "Dayandım" : "Kaydım"}</b></span><button class="btn sm ghost" data-a="urge-fix" data-i="${u.i}">${u.resisted ? "Aslında kaydım" : "Aslında dayandım"}</button></div>`).join("")}<p class="tiny muted" style="margin:6px 0 0">Yanlış seçtiysen buradan düzelt.</p></div>` : ""}
   ${fr.on.sigara ? `<div class="card mt"><div class="row between"><b>${TRACKERS.sigara.icon} Sigara</b><span class="tiny muted">Hedef: en fazla ${cigTarget(fr.cfg.sigara, k)}</span></div><div class="mt" style="margin-top:10px">${step("cig", "adet")}</div></div>` : ""}
   ${fr.on.alkol ? `<div class="card mt"><div class="row between"><b>${TRACKERS.alkol.icon} Alkol</b><span class="tiny muted">0 = alkolsüz gün</span></div><div class="mt" style="margin-top:10px">${step("alc", "kadeh / şişe")}</div></div>` : ""}
   ${fr.on.sosyal ? `<div class="card mt"><div class="row between"><b>${TRACKERS.sosyal.icon} Sosyal medya</b><span class="tiny muted">Hedef: ${fr.cfg.sosyal.goalMin} dk</span></div>
@@ -1415,11 +1417,11 @@ function freeCheckinForm() {
 function freeCheckinCard() {
   if (!freeOn()) return "";
   const today = dkey(), y = addDaysK(today, -1), h = new Date().getHours();
-  const needY = h < 12 && !S.free.log[y] && y >= Object.values(S.free.cfg).map((c) => c.start).sort()[0];
+  const needY = !S.free.log[y] && y >= freeStart();
   const needT = h >= 19 && !S.free.log[today];
   if (!needY && !needT) return "";
   const day = needY ? y : today;
-  return `<div class="card mt accent"><div class="row"><div class="grow"><div class="label" style="color:var(--acc)">Özgürlük</div><b class="px-font" style="font-size:16px">${needY ? "Dünün girişini yap" : "Gün sonu girişi"}</b><div class="tiny muted">30 saniye · dürüst giriş +XP</div></div>
+  return `<div class="card mt accent"><div class="row"><div class="grow"><div class="label" style="color:var(--acc)">Özgürlük</div><b class="px-font" style="font-size:16px">${needY ? "Dünün girişi eksik" : "Gün sonu girişi"}</b><div class="tiny muted">30 saniye · dürüst giriş +XP</div></div>
     <button class="btn sm" data-a="free-checkin" data-k="${day}">Gir</button></div></div>`;
 }
 function sosButton() {
@@ -1473,6 +1475,25 @@ function freeSettingsForm() {
   <button class="btn block mt2" data-a="free-settings-save">Kaydet</button><div style="height:12px"></div>`;
 }
 
+const freeStart = () => Object.values(S.free?.cfg || {}).map((c) => c.start).filter(Boolean).sort()[0] || dkey();
+function freeHistory() {
+  const fr = S.free, start = freeStart(), today = dkey();
+  const days = Array.from({ length: 14 }, (_, i) => addDaysK(today, -i)).filter((k) => k >= start);
+  const chips = (k) => {
+    const v = fr.log[k]; if (!v) return `<span class="red">Girilmedi</span>`;
+    const out = [];
+    if (fr.on.sigara && v.sigara != null) out.push(`🚬 ${v.sigara}`);
+    if (fr.on.alkol && v.alkol != null) out.push(`🍺 ${v.alkol}`);
+    if (fr.on.sosyal && v.sosyal != null) out.push(`📱 ${v.sosyal} dk`);
+    if (fr.on.kalkan && v.kalkan) out.push(`🛡️ <b class="${v.kalkan === "temiz" ? "green" : "red"}">${v.kalkan === "temiz" ? "temiz" : "kayma"}</b>`);
+    return out.join(" · ");
+  };
+  const missing = days.filter((k) => k !== today && !fr.log[k]).length;
+  return `<details class="card mt fold"${missing || UI.freeHist ? " open" : ""}><summary class="row between"><b class="px-font" style="font-size:16px">🗓 Geçmiş günler</b><span class="tiny ${missing ? "red" : "muted"}">${missing ? missing + " gün girilmedi" : "son 14 gün"} ›</span></summary>
+    <p class="tiny muted" style="margin:8px 0">Unuttuğun ya da yanlış girdiğin bir güne dokun. Örneğin dün kaydıysan dünü "kayma" olarak düzelt; temiz gün serin doğru hesaplanır.</p>
+    ${days.map((k) => `<button class="row between" data-a="free-checkin" data-k="${k}" style="width:100%;padding:10px 2px;border:0;border-top:1px solid var(--line);background:none;color:var(--ink);text-align:left"><span style="min-width:74px"><b>${k === today ? "Bugün" : k === addDaysK(today, -1) ? "Dün" : fmtShort(k)}</b><span class="tiny muted"> ${DAYS[wday(k)]}</span></span><span class="small grow" style="text-align:right">${chips(k)}</span><span class="muted" style="margin-left:6px">›</span></button>`).join("")}
+  </details>`;
+}
 function renderFreedom() {
   const fr = freeEnsure(), today = dkey();
   if ((fr.pinHash || S.freeEnc) && !UI.freeUnlocked) return `<div class="card mt center" style="padding:28px 16px"><div style="font-size:40px">🔒</div><b class="px-font" style="font-size:17px">Bu bölüm kilitli</b><p class="small muted">PIN'inle aç.</p><button class="btn mt" data-a="pin-open">Kilidi aç</button></div>`;
@@ -1502,7 +1523,7 @@ function renderFreedom() {
     <li>İsteklerin <b>%${ins.resisted}</b>'ine dayandın.</li></ul></div>`
     : `<div class="card mt small muted">${fr.urges.length}/5 istek kaydedildi. 5 kayıttan sonra en çok hangi saatte, hangi hisle ve nerede zorlandığını göstereceğim.</div>`;
   return `<div class="row mt"><button class="btn grow" data-a="sos-open">🆘 İsteğim geldi</button><button class="btn ghost" data-a="free-checkin" data-k="${today}">Gün sonu girişi</button></div>
-    ${cards.join("")}${insHtml}
+    ${cards.join("")}${freeHistory()}${insHtml}
     <div class="row mt2"><button class="btn sm ghost grow" data-a="free-settings">Takipçileri düzenle</button>${fr.pinHash ? `<button class="btn sm ghost" data-a="free-lock">🔒 Kilitle</button>` : ""}</div>
     <div class="note mt">Destek istersen ücretsiz: <a href="tel:171" style="color:var(--info)">ALO 171</a> (sigara bırakma) · <a href="tel:115" style="color:var(--info)">Yeşilay 115</a> (alkol ve diğer bağımlılıklar). Uzun süredir her gün yoğun alkol kullanıyorsan birden bırakmak tehlikeli olabilir; doktor desteğiyle azalt.</div>`;
 }
@@ -3017,8 +3038,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.32";
+const APP_VERSION = "2.33";
 const CHANGELOG = [
+  { v: "2.33", t: "Özgürlük: geçmiş günler", items: ["🗓 Özgürlük'te <b>Geçmiş günler</b>: son 14 günden istediğine dokunup gir ya da düzelt (ör. dün kaydıysan dünü kayma yap)", "Temiz gün serisi, hedef altı gün sayısı ve haftalık sayılar ona göre yeniden hesaplanır", "🆘 kaydında yanlış seçtiysen (dayandım/kaydım) o günün girişinden düzeltebilirsin", "Dünün girişi eksikse Bugün kartı artık gün boyu hatırlatır"] },
   { v: "2.32", t: "Yaptım, zaten bitti", items: ["✅ Plan'daki bir görevi Bugün'e eklemeden <b>yaptım</b> diye işaretle: görevin ⋯ menüsünde ya da tek seferlik görevlerin yanındaki ✓ ile", "Ne zaman yaptığını seç (bugün ya da son 7 gün); XP ve seri o güne yazılır", "Daha eski işler: \"Daha önce yaptım\" ile sadece kapanır"] },
   { v: "2.31", t: "Hızlı işaretleme", items: ["✓ Akşam bildirimine dokununca <b>Bugün neleri yaptın?</b> listesi açılır: yaptıklarına dokun, bitti", "Sabah bildirimi dün işaretsiz kalan görev varsa söyler; dokununca Geçmişi düzelt açılır", "Bugün ekranında da ✓ Hızlı işaretle butonu var"] },
   { v: "2.30", t: "Geçmişi düzelt", items: ["🕰 Yapıp işaretlemeyi unuttuğun görevleri <b>son 7 gün</b> için sonradan işaretle", "Bugün'de \"İşaretlemeyi unuttun mu?\" kartı; Plan'da geçmiş bir güne dokunup da işaretleyebilirsin", "Gün %60'ı geçerse serin geri gelir; harcanan kalkan ya da kesilen ceza altını iade edilir"] },
@@ -3907,6 +3929,7 @@ const A = {
   },
   "free-checkin": (el) => {
     freeEnsure();
+    if (el.closest?.("details")) UI.freeHist = true;
     const k = el.dataset.k || dkey(), v = S.free.log[k] || {};
     F = { day: k, cig: v.sigara ?? (S.free.on.sigara ? cigTarget(S.free.cfg.sigara, k) : 0), alc: v.alkol ?? 0, soc: v.sosyal != null ? String(v.sosyal) : S.igLog?.min?.[k] ? String([15, 30, 60, 90, 120, 180].find((x) => x >= S.igLog.min[k]) || 180) : "", kal: v.kalkan || "", igAuto: S.igLog?.min?.[k] || 0 };
     openSheet(freeCheckinForm, true);
@@ -3930,6 +3953,12 @@ const A = {
     if (delta) grant(delta, Math.round(delta / 2), "İrade"); else save();
     render();
     if (F.kal === "kayma") setTimeout(() => toast("Kaydettim. Yarın yeni bir gün 🌱"), 600);
+  },
+  "urge-fix": (el) => {
+    const u = S.free.urges[+el.dataset.i]; if (!u) return;
+    u.resisted = !u.resisted;
+    const d = u.resisted ? 25 : -25; addStat("irade", d); S.xp = Math.max(0, S.xp + d); S.gold = Math.max(0, S.gold + Math.round(d / 2));
+    save(); rerenderSheet(); render(); toast(u.resisted ? "Düzeltildi: dayandın 🛡️" : "Düzeltildi: kayma olarak kaydedildi");
   },
   "sos-open": () => { freeEnsure(); const ids = Object.keys(TRACKERS).filter((id) => S.free.on[id]); F = { stage: "who", tracker: ids[0], feeling: "", place: "" }; openSheet(sosView, true); },
   "sos-start": () => { if (!F.feeling || !F.place) return toast("Hissini ve yerini seç"); F.stage = "timer"; F.endAt = Date.now() + 10 * 60000; F.startT = Date.now(); rerenderSheet(); },
