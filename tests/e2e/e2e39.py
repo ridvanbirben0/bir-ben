@@ -30,7 +30,7 @@ async def main():
         await pg.click("#sheet [data-a=task-did-on][data-v='2026-12-23']"); await pg.wait_for_timeout(300)
         await pg.wait_for_timeout(1500)
         while await pg.locator(".levelup").count(): await pg.click(".levelup"); await pg.wait_for_timeout(400)
-        await pg.click("[data-a=task-did][data-id=o2]"); await pg.click("#sheet [data-a=task-did-old]"); await pg.wait_for_timeout(300)
+        await pg.click("[data-a=task-did][data-id=o2]"); await pg.click("#sheet [data-a=tog][data-k=vague]"); await pg.click("#sheet [data-a=task-did-vague][data-v=older]"); await pg.wait_for_timeout(300)
         s = await pg.evaluate("JSON.parse(localStorage.getItem('birben-v1'))")
         T={t["id"]:t for t in s["tasks"]}
         print("o1:", T["o1"]["date"], T["o1"]["doneAt"], s["completions"].get("2026-12-22"))
