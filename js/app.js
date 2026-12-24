@@ -3,6 +3,7 @@ import {
   EX, GOALS, LEVEL_NAMES, WARMUP, assessLevel, generateProgram, exName, loadLabel, targetText, applyProgression,
   ENERGY, alternatives, planFor, buildSession, pace, runXp, weekStartK, weekKm,
 } from "./fitness.js";
+import { generateProgram3, revise, guessRate, RATES, OVERALL, EXP, STR, CARDIO, muscleMap, MUSCLES, videoUrl, easier, harder } from "./sport.js";
 import { PAL, applyTheme, currentTheme, greeting, sunText, DEFAULT_PLACE } from "./theme.js";
 import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, BEARD_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, GLASSES, HATS, OUTFITS, DEFAULT_AVATAR, PRESET_RIDVAN, normalizeAvatar, outfitFor } from "./avatar.js";
 import { cap, allActivities, STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BLOCKERS, BLOCKER_TIPS, MOTIVE_Q, INJURY_REGIONS, CHORE_PRESETS, PEAK_WINDOWS, buildProfile, suggestions, pairingTip } from "./persona.js";
@@ -3044,8 +3045,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.34";
+const APP_VERSION = "2.35";
 const CHANGELOG = [
+  { v: "2.35", t: "Spor 3.0", items: ["🏋️ Test yok: 7 kısa soruyla (hedef, geçmiş, kendini nasıl gördüğün, elindeki ekipman, günler, süre, ağrı) program", "Ekipmana göre hareket: sadece vücut ağırlığı, dambıl, Z bar, barfiks barı, sandalye", "🏁 Antrenman sonunda <b>Nasıl geçti?</b> Her hareket için Kolaydı / Tam / Zordu / Yapamadım: ağırlık, tekrar, set ya da zorluk basamağı (duvar şınavı → dizüstü → şınav…) buna göre değişir", "ⓘ Her harekette <b>nasıl yapılır</b>: çalışan kaslar haritası, adımlar, sık hatalar, YouTube videosu", "Eski programın çalışmaya devam eder; Spor → Soruları güncelle ile yenisine geçebilirsin (ağırlıkların korunur)"] },
   { v: "2.34", t: "Tam hatırlamıyorum", items: ["🤷 Bir görevi yaptın ama hangi gün olduğunu hatırlamıyorsan: <b>Bu hafta bir ara / Geçen hafta / Daha önce</b>. XP'si verilir, hiçbir güne ya da seriye yazılmaz", "Özgürlük'te hatırlamadığın günleri tek tek ya da toplu <b>Hatırlamıyorum</b> diye geçebilirsin; hatırlatma durur, kayma sayılmaz"] },
   { v: "2.33", t: "Özgürlük: geçmiş günler", items: ["🗓 Özgürlük'te <b>Geçmiş günler</b>: son 14 günden istediğine dokunup gir ya da düzelt (ör. dün kaydıysan dünü kayma yap)", "Temiz gün serisi, hedef altı gün sayısı ve haftalık sayılar ona göre yeniden hesaplanır", "🆘 kaydında yanlış seçtiysen (dayandım/kaydım) o günün girişinden düzeltebilirsin", "Dünün girişi eksikse Bugün kartı artık gün boyu hatırlatır"] },
   { v: "2.32", t: "Yaptım, zaten bitti", items: ["✅ Plan'daki bir görevi Bugün'e eklemeden <b>yaptım</b> diye işaretle: görevin ⋯ menüsünde ya da tek seferlik görevlerin yanındaki ✓ ile", "Ne zaman yaptığını seç (bugün ya da son 7 gün); XP ve seri o güne yazılır", "Daha eski işler: \"Daha önce yaptım\" ile sadece kapanır"] },
@@ -3094,13 +3096,11 @@ function renderFit() {
 function fitSpor() {
   const fit = S.fitness, p = fit.program;
   if (!p) return `    <div class="card glow center" style="padding:26px 18px">
-      <div style="font-size:54px">🏋️</div><h2 class="mt">Önce seni tanıyalım</h2>
-      <p class="muted small">10-15 dakikalık bir başlangıç testi: şınav, plank, squat ve dambılla iki hareket. Sonuçlara göre evde, dambıl ve Z barla yapacağın programını çıkarırım.</p>
-      <button class="btn block mt" data-a="fit-test">Testi başlat</button>
-      <p class="tiny muted mt">Testten önce 5 dk ısın. Ağrı ya da sağlık sorunun varsa zorlama.</p></div>`;
+      <div style="font-size:54px">🏋️</div><h2 class="mt">Programını çıkaralım</h2>
+      <p class="muted small">Ölçüm ya da test yok. Kendini nasıl gördüğünü, elinde ne olduğunu ve ne kadar vaktin olduğunu soracağım; 1 dakika sürer. Sonra her antrenmandan sonra "nasıldı?" diye sorup programı sana göre ayarlarım.</p>
+      <button class="btn block mt" data-a="fit-setup">Başla</button></div>`;
   const k = dkey();
-  const last = fit.tests[fit.tests.length - 1];
-  const daysSince = Math.floor((parseKey(k) - parseKey(last.date)) / 864e5);
+  const daysSince = Math.floor((Date.now() - (p.createdAt || Date.now())) / 864e5);
   const next = p.workouts[p.next % p.workouts.length];
   const done = sessionOn(k);
   const g = GOALS[p.goal];
@@ -3111,16 +3111,17 @@ function fitSpor() {
       <div class="small muted">${next.exercises.map((e) => exName(e.key, p)).join(" · ")}</div>
       <button class="btn block mt ${done || !isTrainingDay(k) ? "ghost" : "gold"}" data-a="start-workout">${done ? "Ekstra antrenman yap" : isTrainingDay(k) ? "Antrenmanı başlat 🔥" : "Yine de antrenman yap"}</button></div>`}
   ${runCard()}
-  ${daysSince >= 35 ? `<div class="card mt" style="border-color:rgba(34,211,238,.5)"><b>📈 Yeniden test zamanı</b><div class="small muted">Son testin ${daysSince} gün önceydi. Gelişimini ölç, programını güncelleyelim.</div><button class="btn sm cyan mt" data-a="fit-test">Testi yap</button></div>` : ""}
+  ${daysSince >= 42 ? `<div class="card mt" style="border-color:rgba(34,211,238,.5)"><b>🔄 Programı tazeleme zamanı</b><div class="small muted">Bu program ${Math.floor(daysSince / 7)} haftadır seninle. Soruları yeniden cevaplarsan yeni hareketlerle taze bir program çıkarırım; ağırlıkların korunur.</div><button class="btn sm cyan mt" data-a="fit-setup">Programı yenile</button></div>` : ""}
   <div class="section-title"><h2>Programın</h2><span class="small muted">${LEVEL_NAMES[p.level]} · ${p.days.map((d) => DAYS[d]).join(", ")}</span></div>
   ${p.workouts.map((w, i) => `<div class="card" style="margin-bottom:10px">
     <div class="row between"><h3>${esc(w.name)}</h3>${i === p.next % p.workouts.length ? `<span class="pill" style="color:var(--orange)">Sıradaki</span>` : ""}</div>
-    <ul class="list-plain mt" style="margin-top:6px">${w.exercises.map((e) => `<li class="row between small"><span>${exName(e.key, p)}</span><span class="muted">${targetText(e)}</span></li>`).join("")}</ul></div>`).join("")}
-  <div class="section-title"><h2>Test sonuçların</h2><button class="btn sm ghost" data-a="fit-test">Yeniden test</button></div>
-  <div class="card">${testTable()}</div>
+    <ul class="list-plain mt" style="margin-top:6px">${w.exercises.map((e) => `<li class="row between small" data-a="ex-info" data-v="${e.key}" style="cursor:pointer"><span>${exName(e.key, p)} <span class="muted">ⓘ</span></span><span class="muted">${targetText(e)}</span></li>`).join("")}</ul></div>`).join("")}
+  <p class="tiny muted" style="margin:-2px 2px 0">Bir harekete dokun: nasıl yapılır, nereyi çalıştırır, video.</p>
+  <button class="btn ghost block mt" data-a="fit-setup">⚙️ Soruları güncelle / programı yeniden kur</button>
+  ${fit.tests.length ? `<details class="card mt fold"><summary class="row between"><b>Eski test sonuçların</b><span class="tiny muted">›</span></summary><div class="mt">${testTable()}</div></details>` : ""}
   <div class="section-title"><h2>Geçmiş</h2><span class="small muted">${fit.sessions.length} antrenman</span></div>
   ${fit.sessions.length ? `<div class="card"><ul class="list-plain">${fit.sessions.slice(-8).reverse().map((s) => `<li class="row between small"><span><b>${esc(s.name)}</b><br><span class="muted">${fmtDate(s.date)}</span></span><span class="muted right">${s.sets} set · ${Math.round(s.dur / 60)} dk<br><span class="xp-tag">+${s.xp} XP</span></span></li>`).join("")}</ul></div>` : `<div class="card empty">Henüz antrenman yok. İlki her zaman en zoru 💪</div>`}
-  <p class="tiny muted center mt2">Ağırlıklar tahmini başlangıç önerisidir. İlk antrenmanda formunu bozmadan hedef tekrarı yapabileceğin şekilde ayarla. Uygulama sonra otomatik artırır.</p>`;
+  <p class="tiny muted center mt2">Ağırlıklar tahmini başlangıç önerisidir. İlk antrenmanda formunu bozmadan hedef tekrarı yapabileceğin şekilde ayarla. Antrenman sonunda "nasıldı?" sorusuna verdiğin cevaplarla program kendini ayarlar.</p>`;
 }
 function testTable() {
   const t = S.fitness.tests;
@@ -3157,6 +3158,53 @@ function testForm() {
   <div style="height:20px"></div>`;
 }
 
+/* ---------- Spor 3.0: kısa sorular, değerlendirme, hareket bilgisi ---------- */
+function setupView() {
+  const eqT = (k, l, d) => `<button class="starter ${F.eq[k] ? "on" : ""}" data-a="su-eq" data-v="${k}" style="width:100%;text-align:left"><div class="grow"><b>${l}</b>${d ? `<div class="tiny muted">${d}</div>` : ""}</div><div class="check">${F.eq[k] ? "✓" : ""}</div></button>`;
+  const opt = (k, arr) => `<div class="stack">${arr.map((l, i) => `<button class="btn opt ghost block ${+F[k] === i ? "on" : ""}" data-a="seg" data-k="${k}" data-v="${i}" style="${+F[k] === i ? "border-color:var(--acc);color:var(--acc)" : ""}">${l}</button>`).join("")}</div>`;
+  return `<div class="row between"><h2>Programını çıkaralım</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Doğru ya da yanlış cevap yok; kendini nasıl görüyorsan öyle seç. Program ilk antrenmanlarda sana göre ayarlanacak.</p>
+  <h3 class="mt2">1 · Ne istiyorsun?</h3>${seg("goal", Object.entries(GOALS).map(([k, g]) => [k, g.emoji + " " + g.label]), F.goal)}
+  <h3 class="mt2">2 · Spor geçmişin</h3>${opt("exp", EXP)}
+  <h3 class="mt2">3 · Ağır bir şeyi kaldırmak, taşımak, itmek sana nasıl gelir?</h3>${seg("str", STR.map((l, i) => [String(i), l]), String(F.str))}
+  <h3 class="mt2">4 · Merdiven çıkınca ya da kısa koşuda?</h3>${seg("cardio", CARDIO.map((l, i) => [String(i), l]), String(F.cardio))}
+  <h3 class="mt2">5 · Elinde ne var?</h3><p class="tiny muted" style="margin:-4px 0 6px">Vücut ağırlığı hareketleri her zaman var. Ne seçersen ona göre hareket seçerim.</p>
+  ${eqT("db", "Dambıl")}${eqT("bar", "Z bar / halter", "Ağırlık plakalarıyla")}${eqT("pull", "Barfiks barı", "Kapı barı da olur")}${eqT("chair", "Sağlam sandalye / sehpa", "Dip ve split squat için")}
+  ${F.eq.bar ? `<label class="f"><span>Barın boş ağırlığı (bilmiyorsan 7 kalsın)</span>${inp("barW", "number", "7")}</label>` : ""}
+  <h3 class="mt2">6 · Hangi günler? (2-5 gün)</h3>${daysSeg("days", F.days)}
+  <label class="f"><span>Bir antrenmana ne kadar vaktin var?</span>${seg("min", [["20", "20 dk"], ["30", "30 dk"], ["45", "45 dk"], ["60", "60 dk"]], F.min)}</label>
+  <h3 class="mt2">7 · Ağrıyan ya da sakat bir yerin var mı?</h3><div class="seg grid4">${Object.entries(INJURY_REGIONS).map(([r, l]) => `<button data-a="su-inj" data-v="${r}" class="${F.inj[r] ? "on" : ""}">${l}</button>`).join("")}</div>
+  <p class="tiny muted">Seçtiğin bölgeyi zorlayan hareketleri programa koymam.</p>
+  ${S.fitness.program ? `<p class="tiny muted mt">Yeni program kurulunca aynı hareketlerdeki ağırlıkların korunur.</p>` : ""}
+  <button class="btn block green mt2" data-a="su-save">Programımı çıkar ⚡</button><div style="height:20px"></div>`;
+}
+function programSummary(p) {
+  return `${p.workouts.map((w) => `<div class="card mt"><h3>${esc(w.name)}</h3><ul class="list-plain">${w.exercises.map((e) => `<li class="row between small" data-a="ex-info" data-v="${e.key}"><span>${exName(e.key, p)} <span class="muted">ⓘ</span></span><span class="muted">${targetText(e)}</span></li>`).join("")}</ul></div>`).join("")}`;
+}
+function exInfoView(key, inSession) {
+  const e = EX[key]; if (!e) return "";
+  const m = e.m || { p: [], s: [] }, dn = easier(key), up = harder(key);
+  return `<div class="row between"><h2 style="font-size:19px">${esc(e.name)}</h2><button class="icon-btn" data-a="${inSession ? "info-back" : "close-sheet"}" aria-label="Kapat">✕</button></div>
+  <div class="card">${muscleMap(m.p, m.s)}
+    <div class="small mt"><b style="color:var(--acc)">Ana:</b> ${m.p.map((x) => MUSCLES[x]).join(", ") || "—"}${m.s.length ? `<br><b class="muted">Yardımcı:</b> ${m.s.map((x) => MUSCLES[x]).join(", ")}` : ""}</div></div>
+  ${e.steps?.length ? `<div class="section-title"><h2>Nasıl yapılır</h2></div><ol class="card small" style="padding-left:30px;line-height:1.6;margin:0">${e.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : ""}
+  ${e.errs?.length ? `<div class="section-title"><h2>Sık hatalar</h2></div><ul class="card small" style="padding-left:30px;line-height:1.6;margin:0">${e.errs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+  ${e.tip ? `<div class="note mt">💡 ${esc(e.tip)}</div>` : ""}
+  ${dn || up ? `<div class="card small mt">${dn ? `⬇️ Daha kolayı: <b>${esc(EX[dn].name)}</b>` : ""}${dn && up ? "<br>" : ""}${up ? `⬆️ Daha zoru: <b>${esc(EX[up].name)}</b>` : ""}<div class="tiny muted">Antrenman sonunda verdiğin cevaplara göre uygulama basamak değiştirir.</div></div>` : ""}
+  <a class="btn block mt2" href="${videoUrl(key)}" target="_blank" rel="noopener">▶ YouTube'da nasıl yapıldığını izle</a>
+  <p class="tiny muted center">YouTube'da "${esc(e.en || e.name)}" araması açılır.</p>
+  ${inSession ? `<button class="btn ghost block mt" data-a="info-back">‹ Antrenmana dön</button>` : ""}<div style="height:16px"></div>`;
+}
+function evalView() {
+  const a = S.fitness.active, p = S.fitness.program;
+  const list = a.ex.filter((e) => e.sets.some((s) => s.done) || true);
+  return `<div class="row between"><h2>Nasıl geçti?</h2><button class="icon-btn" data-a="eval-back" aria-label="Geri">‹</button></div>
+  <p class="small muted">Bu cevaplara göre bir sonraki antrenmanı ayarlarım: kolaysa ağırlık/tekrar artar ya da daha zor versiyona geçersin; yapamadıysan bir basamak kolaylaşır. Tahmini seçimleri yaptığın setlerden doldurdum, istersen değiştir.</p>
+  <label class="f"><span>Genel olarak</span>${seg("overall", Object.entries(OVERALL), F.overall)}</label>
+  ${list.map((le) => { const k = le.plan.key, done = le.sets.filter((s) => s.done); return `<div class="card" style="padding:12px"><div class="row between"><b>${esc(exName(k, p))}</b><span class="tiny muted">${done.length}/${le.sets.length} set${done.length ? " · " + done.map((s) => (s.r || "?") + (EX[k].load === "time" ? " sn" : "") + (s.w ? "×" + s.w + " kg" : "")).join(", ") : ""}</span></div>
+    <div class="seg grid4 mt" style="grid-template-columns:repeat(2,1fr)">${Object.entries(RATES).map(([v, l]) => `<button data-a="ev-rate" data-k="${k}" data-v="${v}" class="${F.rates[k] === v ? "on" : ""}">${l}</button>`).join("")}</div></div>`; }).join("")}
+  <button class="btn block green mt2" data-a="eval-save">Kaydet ve bitir 🏁</button><div style="height:20px"></div>`;
+}
 /* ---------- Spor 2.0 ---------- */
 function precheckForm() {
   const p = S.fitness.program, w = p.workouts[p.next % p.workouts.length];
@@ -3177,7 +3225,7 @@ function precheckForm() {
 function swapView() {
   const a = S.fitness.active, p = S.fitness.program, i = F.swapI, le = a.ex[i];
   const cur = le.plan.key, regions = [...(a.pain || []), ...Object.keys(p.injuries || {})];
-  const alts = alternatives(cur, regions, a.ex.map((x) => x.plan.key));
+  const alts = alternatives(cur, regions, a.ex.map((x) => x.plan.key), p.eq || null);
   return `<div class="row between"><h2>↔ Hareketi değiştir</h2><button class="icon-btn" data-a="swap-back">✕</button></div>
   <p class="small muted">${esc(exName(cur, p))} yerine aynı kas grubundan:</p>
   ${alts.length ? alts.map((k) => `<button class="starter" data-a="swap-do" data-v="${k}" style="width:100%;text-align:left"><div class="grow"><b>${esc(exName(k, p))}</b><div class="tiny muted">${esc(EX[k].tip)}</div></div><span class="muted" style="font-size:20px">›</span></button>`).join("") : `<div class="card small muted">Bu grupta, ağrıyan bölgeni zorlamayan başka hareket kalmadı. Bu hareketi atlayabilirsin.</div>`}
@@ -3244,6 +3292,8 @@ function runCommit(r, prevXp = 0) {
 }
 
 function sessionView() {
+  if (UI.info) return exInfoView(UI.info, true);
+  if (UI.evalOpen) return evalView();
   if (UI.swap) return swapView();
   const a = S.fitness.active, p = S.fitness.program;
   const w = p.workouts.find((x) => x.id === a.workoutId);
@@ -3259,7 +3309,7 @@ function sessionView() {
     const e = le.plan || w.exercises[i];
     const load = EX[e.key].load;
     const ph = load === "time" ? e.target : e.repMin + "-" + e.repMax;
-    return `<div class="ex"><div class="row between"><div class="name">${exName(e.key, p)}</div><span class="row" style="gap:6px"><span class="pill">${targetText(e)}</span>${le.sets.some((s) => s.done) ? "" : `<button class="btn sm ghost" data-a="swap-open" data-i="${i}" aria-label="Değiştir" style="padding:4px 9px">↔</button>`}</span></div>
+    return `<div class="ex"><div class="row between"><div class="name">${exName(e.key, p)}</div><span class="row" style="gap:6px"><span class="pill">${targetText(e)}</span><button class="btn sm ghost" data-a="info-open" data-v="${e.key}" aria-label="Nasıl yapılır" style="padding:4px 9px">ⓘ</button>${le.sets.some((s) => s.done) ? "" : `<button class="btn sm ghost" data-a="swap-open" data-i="${i}" aria-label="Değiştir" style="padding:4px 9px">↔</button>`}</span></div>
       <div class="tiny muted" style="margin-top:3px">${EX[e.key].tip}</div>
       <div class="set-head mt" style="margin-top:10px"><span>Set</span><span>${load === "time" ? "Süre (sn)" : "Tekrar"}</span><span>${load === "db" || load === "bar" ? loadLabel(e.key) : ""}</span><span></span></div>
       <div class="sets" style="margin-top:4px">${le.sets.map((s, j) => `<div class="set ${s.done ? "done" : ""}">
@@ -3672,7 +3722,7 @@ const A = {
       workoutId: w.id, startedAt: Date.now(), energy: F.energy, pain: [...F.pain], light: s.light, notes: s.notes,
       ex: s.ex.map((e) => ({ key: e.key, plan: e, sets: Array.from({ length: e.sets }, () => ({ r: "", w: e.weight ?? "", done: false })) })),
     };
-    save();
+    save(); UI.swap = false; UI.info = null; UI.evalOpen = false;
     openSheet(sessionView, true);
   },
   "swap-open": (el) => { F.swapI = +el.dataset.i; UI.swap = true; rerenderSheet(); },
@@ -3712,7 +3762,7 @@ const A = {
   "run-goal": () => { F = { g: String(S.fitness.runGoal || 0) }; openSheet(runGoalForm); },
   "run-goal-save": () => { S.fitness.runGoal = +F.g; closeSheet(); save(); render(); },
   "run-nrc": () => { F = {}; openSheet(runNrcForm); },
-  "open-session": () => { UI.swap = false; openSheet(sessionView, true); },
+  "open-session": () => { UI.swap = false; UI.info = null; UI.evalOpen = false; openSheet(sessionView, true); },
   "set-done": (el) => {
     const a = S.fitness.active, i = +el.dataset.i, j = +el.dataset.j;
     const s = a.ex[i].sets[j];
@@ -3729,16 +3779,51 @@ const A = {
   "rest-add": () => { UI.restEnd += 15000; },
   "rest-skip": () => { UI.restEnd = 0; $("#rest")?.remove(); },
   "finish-workout": () => {
-    const a = S.fitness.active, p = S.fitness.program;
+    const a = S.fitness.active;
     const sets = a.ex.reduce((n, e) => n + e.sets.filter((s) => s.done).length, 0);
     if (!sets) return toast("Henüz hiç set işaretlemedin");
-    if (!confirm("Antrenman bitsin mi?")) return;
+    F.rates = {}; for (const le of a.ex) F.rates[le.plan.key] = guessRate(le.plan, le.sets);
+    F.overall = a.light ? "zor" : "iyi"; UI.evalOpen = true; UI.restEnd = 0; $("#rest")?.remove(); rerenderSheet(); $("#sheet")?.scrollTo?.(0, 0);
+  },
+  "eval-back": () => { UI.evalOpen = false; rerenderSheet(); },
+  "ev-rate": (el) => { F.rates[el.dataset.k] = el.dataset.v; rerenderSheet(); },
+  "info-open": (el) => { UI.info = el.dataset.v; rerenderSheet(); $("#sheet")?.scrollTo?.(0, 0); },
+  "info-back": () => { UI.info = null; rerenderSheet(); },
+  "ex-info": (el) => { UI.info = null; openSheet(() => exInfoView(el.dataset.v, false), true); },
+  "fit-setup": () => {
+    const p = S.fitness.program, pr = S.fitness.profile || {};
+    F = { goal: pr.goal || p?.goal || "kas", exp: String(pr.exp ?? 1), str: String(pr.str ?? 1), cardio: String(pr.cardio ?? 1), eq: { ...(pr.eq || (p && !p.v ? { db: true, bar: true } : {})) },
+      barW: pr.barW || S.fitness.tests.at(-1)?.barW || 7, days: [...(pr.days || p?.days || [0, 2, 4])], min: String(pr.minutes || p?.minutes || S.me?.workoutMin || 45), inj: { ...(pr.injuries || p?.injuries || S.me?.injuries || {}) } };
+    openSheet(setupView, true);
+  },
+  "su-eq": (el) => { F.eq[el.dataset.v] = !F.eq[el.dataset.v]; rerenderSheet(); },
+  "su-inj": (el) => { const r = el.dataset.v; if (F.inj[r]) delete F.inj[r]; else F.inj[r] = 1; rerenderSheet(); },
+  "su-save": () => {
+    if (F.days.length < 2 || F.days.length > 5) return toast("2 ile 5 arasında gün seç");
+    const pr = { goal: F.goal, exp: +F.exp, str: +F.str, cardio: +F.cardio, eq: { ...F.eq }, barW: +F.barW || 7, days: [...F.days], minutes: +F.min || 45, injuries: { ...F.inj } };
+    const old = S.fitness.program, first = !S.fitness.profile;
+    const p = generateProgram3(pr);
+    if (old) { const w = {}; for (const wk of old.workouts) for (const e of wk.exercises) if (e.weight) w[e.key] = e.weight; for (const wk of p.workouts) for (const e of wk.exercises) if (w[e.key]) e.weight = w[e.key]; }
+    S.fitness.profile = pr; S.fitness.program = p; S.fitness.active = null;
+    if (first) grant(30, 15, "Spor profili"); else save();
+    openSheet(() => `<div class="center"><div style="font-size:54px">📋</div><h2>Programın hazır!</h2>
+      <p class="muted small">Hedef: <b>${GOALS[p.goal].label}</b> · ${p.days.map((d) => DAYS[d]).join(", ")} · ${p.minutes} dk</p></div>
+      ${programSummary(p)}
+      <div class="note mt">İlk antrenmanda ağırlıkları ve zorluk basamağını kendine göre ayarla. Her antrenmanın sonunda "nasıldı?" diye soracağım; cevaplarına göre program kendini günceller. Bir harekete dokunursan nasıl yapıldığını görürsün.</div>
+      <button class="btn block mt2" data-a="close-sheet">Anladım 💪</button>`, true);
+    render();
+  },
+  "eval-save": () => {
+    const a = S.fitness.active, p = S.fitness.program;
+    const sets = a.ex.reduce((n, e) => n + e.sets.filter((s) => s.done).length, 0);
     const w = p.workouts.find((x) => x.id === a.workoutId);
-    const changes = a.light ? [] : applyProgression(p, a.workoutId, a.ex.filter((e) => !e.plan?.from));
+    const logs = a.ex.filter((e) => !e.plan?.from).map((e) => ({ key: e.plan.key, sets: e.sets }));
+    const changes = a.light && F.overall !== "kolay" ? [] : p.v ? revise(p, a.workoutId, logs, F.rates, F.overall) : applyProgression(p, a.workoutId, a.ex.filter((e) => !e.plan?.from));
+    UI.evalOpen = false;
     const xp = Math.round(Math.min(120, 50 + sets * 3) * multiplier());
     const vol = a.ex.reduce((v, e) => v + e.sets.filter((s) => s.done).reduce((x, s) => x + (+s.r || 0) * (+s.w || 0), 0), 0);
     const dur = Math.round((Date.now() - a.startedAt) / 1000);
-    S.fitness.sessions.push({ date: dkey(), workoutId: a.workoutId, name: w.name, sets, dur, vol, xp, ex: a.ex.map((e) => ({ key: e.key, sets: e.sets.filter((s) => s.done).map((s) => ({ r: +s.r || 0, w: +s.w || 0 })) })) });
+    S.fitness.sessions.push({ date: dkey(), workoutId: a.workoutId, name: w.name, sets, dur, vol, xp, overall: F.overall, rates: { ...F.rates }, changes, ex: a.ex.map((e) => ({ key: e.plan?.key || e.key, sets: e.sets.filter((s) => s.done).map((s) => ({ r: +s.r || 0, w: +s.w || 0 })) })) });
     S.fitness.active = null;
     p.next++;
     S.stats.workouts++;
@@ -3749,7 +3834,7 @@ const A = {
     openSheet(() => `<div class="center"><div style="font-size:60px">🏆</div><h2>Antrenman tamam!</h2>
       <div class="stat-grid mt"><div class="stat"><b>${sets}</b><span>Set</span></div><div class="stat"><b>${Math.round(dur / 60)} dk</b><span>Süre</span></div>
       <div class="stat"><b>${Math.round(vol)}</b><span>Toplam hacim (kg)</span></div><div class="stat"><b class="cyan">+${xp}</b><span>XP</span></div></div></div>
-      ${changes.length ? `<div class="card mt"><b>📈 Sonraki antrenmanda artış</b><ul class="list-plain small">${changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : `<div class="note mt">Tüm setlerde hedef tekrarın üst sınırına ulaşınca ağırlık artacak. Devam!</div>`}
+      ${changes.length ? `<div class="card mt"><b>🔧 Programın güncellendi</b><ul class="list-plain small">${changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : `<div class="note mt">Program aynı kaldı: tam kıvamındaymış. Hedef tekrarın üst sınırına ulaştıkça artacak.</div>`}
       <button class="btn block mt2" data-a="close-sheet">Süper 💪</button>`, true);
   },
   "cancel-workout": () => {

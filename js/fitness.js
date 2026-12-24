@@ -165,7 +165,7 @@ export function generateProgram(test, goal, days, opts = {}) {
 }
 
 export function exName(key, program) {
-  if (key === "pushup" && program) return pushupName(program.level);
+  if (key === "pushup" && program && !program.v) return pushupName(program.level);
   return EX[key]?.name ?? key;
 }
 
@@ -233,10 +233,14 @@ export const WARMUP = [
 export const ENERGY = { iyi: "💪 İyi", normal: "🙂 Normal", yorgun: "🥱 Yorgun" };
 const avoidSet = (regions) => new Set((regions || []).flatMap((r) => AVOID[r] || []));
 // Aynı kas grubundan, ağrıyan bölgeyi zorlamayan alternatifler
-export function alternatives(key, regions = [], exclude = []) {
+export function alternatives(key, regions = [], exclude = [], eq = null) {
   const av = avoidSet(regions);
-  const grp = GROUPS.find((g) => g.includes(key)) || [];
-  return grp.filter((x) => x !== key && !av.has(x) && !exclude.includes(x));
+  const ok = (x) => x !== key && !av.has(x) && !exclude.includes(x) && (!eq || !EX[x].eq || EX[x].eq === "bw" || eq[EX[x].eq]);
+  const grp = (GROUPS.find((g) => g.includes(key)) || []).filter(ok);
+  // Spor 3.0: aynı ana kası çalıştıran, ekipmanı olan hareketler
+  const p0 = EX[key]?.m?.p?.[0];
+  const byMuscle = p0 ? Object.keys(EX).filter((x) => ok(x) && !grp.includes(x) && EX[x].m?.p?.includes(p0) && EX[x].load !== "time" === (EX[key].load !== "time")) : [];
+  return [...grp, ...byMuscle].slice(0, 6);
 }
 // Programdaki ağırlıklardan bir hareketin tahmini ağırlığı
 function guessWeight(program, key) {
@@ -262,7 +266,7 @@ export function buildSession(program, workout, check = {}) {
   const out = list.map((e) => {
     let plan = { ...e };
     if (av.has(e.key)) {
-      const alt = alternatives(e.key, check.pain, [...used, ...list.map((x) => x.key)])[0] || alternatives(e.key, check.pain, used)[0];
+      const alt = alternatives(e.key, check.pain, [...used, ...list.map((x) => x.key)], program.eq)[0] || alternatives(e.key, check.pain, used, program.eq)[0];
       if (alt) { plan = planFor(program, alt, e); notes.push(`${EX[e.key].name} → ${EX[alt].name}`); plan.from = e.key; }
       else { notes.push(`${EX[e.key].name} bugün atlandı`); return null; }
     }

@@ -70,3 +70,20 @@ import { deriveKey, newSalt, seal, open as unseal } from "../js/vault.js";
   if (JSON.stringify(blob).includes("2026-12-01")) { console.error("✗ blob düz metin içeriyor"); process.exitCode = 1; } else n++;
   console.log(process.exitCode ? "BAŞARISIZ" : `✓ toplam ${n} test geçti`);
 }
+{
+  const { generateProgram3, revise } = await import("../js/sport.js");
+  const { EX } = await import("../js/fitness.js");
+  const base = { goal: "kas", exp: 1, str: 1, cardio: 1, days: [0, 2, 4], minutes: 45, injuries: {} };
+  const ok = (c, m) => { if (c) n++; else { console.error("✗", m); process.exitCode = 1; } };
+  const bw = generateProgram3({ ...base, eq: {} });
+  ok(bw.workouts.every((w) => w.exercises.every((e) => !EX[e.key].eq || EX[e.key].eq === "bw")), "ekipmansız programda ekipmanlı hareket var");
+  const knee = generateProgram3({ ...base, eq: { db: true }, injuries: { diz: 1 } });
+  ok(!knee.workouts.some((w) => w.exercises.some((e) => ["goblet", "lunge", "bw_squat", "jj"].includes(e.key))), "diz ağrısında diz zorlayan hareket var");
+  const p = generateProgram3({ ...base, eq: {}, str: 1, exp: 0 }); const e = p.workouts.flatMap((w) => w.exercises).find((x) => x.key === "knee_pushup"); e.repMin = 12; e.repMax = 15;
+  revise(p, "w0", [{ key: "knee_pushup", sets: [{ done: 1, r: 15 }, { done: 1, r: 15 }] }], { knee_pushup: "kolay" });
+  ok(p.workouts.some((w) => w.exercises.some((x) => x.key === "pushup")), "kolay → bir üst basamağa geçmedi");
+  const d = generateProgram3({ ...base, eq: { db: true } }); const g = d.workouts[0].exercises.find((x) => x.key === "goblet"); const w0 = g.weight;
+  revise(d, "w0", [{ key: "goblet", sets: [{ done: 1, r: 5, w: w0 }] }], { goblet: "yok" });
+  ok(g.weight < w0, "yapamadım → ağırlık düşmedi");
+  console.log(process.exitCode ? "BAŞARISIZ" : `✓ toplam ${n} test geçti (spor dahil)`);
+}
