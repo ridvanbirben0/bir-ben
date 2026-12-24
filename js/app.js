@@ -953,7 +953,10 @@ function didView() {
   return `<div class="row between"><h2>✅ Ne zaman yaptın?</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
   <p class="small muted"><b>${esc(t.title)}</b>${t.type === "once" ? "" : " · tekrar eden görev: seçtiğin gün için tamamlandı sayılır"}</p>
   <div class="seg grid4">${days.map((k, i) => `<button data-a="task-did-on" data-v="${k}" ${doneOn(k) ? "disabled" : ""}>${lbl(k, i)}${doneOn(k) ? " ✓" : ""}</button>`).join("")}</div>
-  ${t.type === "once" ? `<button class="btn ghost block mt" data-a="task-did-old"><b>Daha önce yaptım</b></button><p class="tiny muted">Bir haftadan eski: görev tamamlandı olarak kapanır ama XP ve seri değişmez.</p>` : ""}
+  <button class="btn ghost block mt" data-a="tog" data-k="vague">🤷 Tam hatırlamıyorum</button>
+  ${F.vague ? `<div class="card mt"><p class="small muted" style="margin:0 0 8px">Sorun değil. Kabaca ne zamandı?</p>
+    <div class="seg grid4" style="grid-template-columns:repeat(${t.type === "once" ? 3 : 2},1fr)"><button data-a="task-did-vague" data-v="week">Bu hafta bir ara</button><button data-a="task-did-vague" data-v="lastweek">Geçen hafta</button>${t.type === "once" ? `<button data-a="task-did-vague" data-v="older">Daha önce</button>` : ""}</div>
+    <p class="tiny muted" style="margin:8px 0 0">Gün belli olmadığı için XP'si verilir ama hiçbir günün yüzdesine ya da serine yazılmaz.${t.type === "once" ? " \"Daha önce\" seçilirse görev sadece kapanır." : ""}</p></div>` : ""}
   <p class="tiny muted mt">Bugün ya da son ${PAST_DAYS} gün için o günün XP'si, yüzdesi ve serin güncellenir.</p><div style="height:12px"></div>`;
 }
 function didOn(id, k) {
@@ -1410,6 +1413,7 @@ function freeCheckinForm() {
   ${fr.on.alkol ? `<div class="card mt"><div class="row between"><b>${TRACKERS.alkol.icon} Alkol</b><span class="tiny muted">0 = alkolsüz gün</span></div><div class="mt" style="margin-top:10px">${step("alc", "kadeh / şişe")}</div></div>` : ""}
   ${fr.on.sosyal ? `<div class="card mt"><div class="row between"><b>${TRACKERS.sosyal.icon} Sosyal medya</b><span class="tiny muted">Hedef: ${fr.cfg.sosyal.goalMin} dk</span></div>
     <p class="tiny muted" style="margin:6px 0 8px">${F.igAuto ? `📲 Kestirmeye göre bugün Instagram'da <b>${F.igAuto} dk</b> geçirdin (diğer uygulamalar hariç).` : "Ayarlar → Ekran Süresi'nden bugünkü toplamı bakabilirsin."}</p>${seg("soc", [["15", "≤15"], ["30", "30"], ["60", "60"], ["90", "90"], ["120", "120"], ["180", "180+"]], F.soc)}</div>` : ""}
+  ${k !== dkey() && (!fr.log[k] || fr.log[k].unknown) ? `<button class="btn ghost block mt" data-a="free-unknown" data-k="${k}">🤷 Bu günü hatırlamıyorum</button><p class="tiny muted" style="margin:4px 2px 0">Gün boş kalmaz, hatırlatma durur; XP verilmez. Kayma sayılmaz. Kaydığını düşünüyorsan aşağıdan Kaydım de.</p>` : ""}
   ${fr.on.kalkan ? `<div class="card mt"><b>${TRACKERS.kalkan.icon} ${esc(tl("kalkan"))}</b><div class="mt" style="margin-top:10px">${seg("kal", [["temiz", "Temiz gün"], ["kayma", "Kaydım"]], F.kal)}</div>
     ${F.kal === "kayma" ? `<p class="tiny muted" style="margin:8px 0 0">Olur. Seri sıfırlanır ama en uzun serin rekor olarak kalır. Yarın yeni bir gün.</p>` : ""}</div>` : ""}
   <button class="btn block mt2" data-a="free-save">Kaydet</button><div style="height:12px"></div>`;
@@ -1481,6 +1485,7 @@ function freeHistory() {
   const days = Array.from({ length: 14 }, (_, i) => addDaysK(today, -i)).filter((k) => k >= start);
   const chips = (k) => {
     const v = fr.log[k]; if (!v) return `<span class="red">Girilmedi</span>`;
+    if (v.unknown) return `<span class="muted">🤷 Hatırlamıyorum</span>`;
     const out = [];
     if (fr.on.sigara && v.sigara != null) out.push(`🚬 ${v.sigara}`);
     if (fr.on.alkol && v.alkol != null) out.push(`🍺 ${v.alkol}`);
@@ -1488,9 +1493,10 @@ function freeHistory() {
     if (fr.on.kalkan && v.kalkan) out.push(`🛡️ <b class="${v.kalkan === "temiz" ? "green" : "red"}">${v.kalkan === "temiz" ? "temiz" : "kayma"}</b>`);
     return out.join(" · ");
   };
-  const missing = days.filter((k) => k !== today && !fr.log[k]).length;
+  const missingDays = days.filter((k) => k !== today && !fr.log[k]), missing = missingDays.length;
   return `<details class="card mt fold"${missing || UI.freeHist ? " open" : ""}><summary class="row between"><b class="px-font" style="font-size:16px">🗓 Geçmiş günler</b><span class="tiny ${missing ? "red" : "muted"}">${missing ? missing + " gün girilmedi" : "son 14 gün"} ›</span></summary>
-    <p class="tiny muted" style="margin:8px 0">Unuttuğun ya da yanlış girdiğin bir güne dokun. Örneğin dün kaydıysan dünü "kayma" olarak düzelt; temiz gün serin doğru hesaplanır.</p>
+    <p class="tiny muted" style="margin:8px 0">Unuttuğun ya da yanlış girdiğin bir güne dokun. Örneğin dün kaydıysan dünü "kayma" olarak düzelt; temiz gün serin doğru hesaplanır. Hatırlamadığın günleri "Hatırlamıyorum" diye geçebilirsin.</p>
+    ${missing >= 2 ? `<button class="btn sm ghost block" data-a="free-unknown-all" style="margin-bottom:8px">🤷 Girilmeyen ${missing} günü hatırlamıyorum</button>` : ""}
     ${days.map((k) => `<button class="row between" data-a="free-checkin" data-k="${k}" style="width:100%;padding:10px 2px;border:0;border-top:1px solid var(--line);background:none;color:var(--ink);text-align:left"><span style="min-width:74px"><b>${k === today ? "Bugün" : k === addDaysK(today, -1) ? "Dün" : fmtShort(k)}</b><span class="tiny muted"> ${DAYS[wday(k)]}</span></span><span class="small grow" style="text-align:right">${chips(k)}</span><span class="muted" style="margin-left:6px">›</span></button>`).join("")}
   </details>`;
 }
@@ -3038,8 +3044,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.33";
+const APP_VERSION = "2.34";
 const CHANGELOG = [
+  { v: "2.34", t: "Tam hatırlamıyorum", items: ["🤷 Bir görevi yaptın ama hangi gün olduğunu hatırlamıyorsan: <b>Bu hafta bir ara / Geçen hafta / Daha önce</b>. XP'si verilir, hiçbir güne ya da seriye yazılmaz", "Özgürlük'te hatırlamadığın günleri tek tek ya da toplu <b>Hatırlamıyorum</b> diye geçebilirsin; hatırlatma durur, kayma sayılmaz"] },
   { v: "2.33", t: "Özgürlük: geçmiş günler", items: ["🗓 Özgürlük'te <b>Geçmiş günler</b>: son 14 günden istediğine dokunup gir ya da düzelt (ör. dün kaydıysan dünü kayma yap)", "Temiz gün serisi, hedef altı gün sayısı ve haftalık sayılar ona göre yeniden hesaplanır", "🆘 kaydında yanlış seçtiysen (dayandım/kaydım) o günün girişinden düzeltebilirsin", "Dünün girişi eksikse Bugün kartı artık gün boyu hatırlatır"] },
   { v: "2.32", t: "Yaptım, zaten bitti", items: ["✅ Plan'daki bir görevi Bugün'e eklemeden <b>yaptım</b> diye işaretle: görevin ⋯ menüsünde ya da tek seferlik görevlerin yanındaki ✓ ile", "Ne zaman yaptığını seç (bugün ya da son 7 gün); XP ve seri o güne yazılır", "Daha eski işler: \"Daha önce yaptım\" ile sadece kapanır"] },
   { v: "2.31", t: "Hızlı işaretleme", items: ["✓ Akşam bildirimine dokununca <b>Bugün neleri yaptın?</b> listesi açılır: yaptıklarına dokun, bitti", "Sabah bildirimi dün işaretsiz kalan görev varsa söyler; dokununca Geçmişi düzelt açılır", "Bugün ekranında da ✓ Hızlı işaretle butonu var"] },
@@ -3518,6 +3525,17 @@ const A = {
   },
   "task-did": (el) => { F = { mid: el.dataset.id || F.mid }; openSheet(didView); },
   "task-did-on": (el) => { const id = F.mid; closeSheet(); didOn(id, el.dataset.v); render(); },
+  "task-did-vague": (el) => {
+    const t = S.tasks.find((x) => x.id === F.mid); if (!t) return;
+    const v = el.dataset.v, k = dkey();
+    const xp = v === "older" ? 0 : Math.round(DIFFS[t.diff].xp * multiplier());
+    if (t.type === "once") { t.doneAt = v === "week" ? addDays(k, -1) : v === "lastweek" ? addDays(weekStartOf(k), -3) : addDays(k, -(PAST_DAYS + 1)); t.vague = 1; }
+    S.looseDone ||= []; S.looseDone.push({ id: t.id, at: k, when: v, xp }); S.looseDone = S.looseDone.slice(-100);
+    if (t.goalStep) { const f = findStep(t.goalStep); if (f && !f.s.done) { f.s.done = Date.now(); f.s.via = "loose"; } }
+    _plan = null; closeSheet();
+    if (xp) { addStat(CAT_STAT[t.cat] || "duzen", xp); S.stats.tasksDone++; grant(xp, Math.ceil(xp / 2), "Tarihsiz"); } else save();
+    render(); toast(`✓ ${t.title}${xp ? ` · +${xp} XP` : " kapandı"}`);
+  },
   "task-did-old": () => {
     const t = S.tasks.find((x) => x.id === F.mid); if (!t) return;
     t.doneAt = t.date < addDays(dkey(), -PAST_DAYS) ? t.date : addDays(dkey(), -(PAST_DAYS + 1)); _plan = null;
@@ -3953,6 +3971,12 @@ const A = {
     if (delta) grant(delta, Math.round(delta / 2), "İrade"); else save();
     render();
     if (F.kal === "kayma") setTimeout(() => toast("Kaydettim. Yarın yeni bir gün 🌱"), 600);
+  },
+  "free-unknown": (el) => { UI.freeHist = true; S.free.log[el.dataset.k] = { unknown: 1 }; closeSheet(); save(); render(); toast("Tamam, o gün boş geçildi"); },
+  "free-unknown-all": () => {
+    const fr = S.free, start = freeStart(), today = dkey();
+    let n = 0; for (let i = 1; i < 14; i++) { const k = addDaysK(today, -i); if (k < start) break; if (!fr.log[k]) { fr.log[k] = { unknown: 1 }; n++; } }
+    UI.freeHist = true; save(); render(); toast(`${n} gün "hatırlamıyorum" olarak geçildi`);
   },
   "urge-fix": (el) => {
     const u = S.free.urges[+el.dataset.i]; if (!u) return;
