@@ -77,15 +77,27 @@ const QUOTES = [
   "Sen bir karakter değilsin; sen o karakteri oynayansın. Güçlendir.",
 ];
 const STARTERS = [
-  { title: "2 litre su iç", icon: "💧", cat: "saglik", diff: 1 },
-  { title: "45 dk odaklı ders çalış", icon: "📚", cat: "ders", diff: 2 },
-  { title: "10 sayfa kitap oku", icon: "📖", cat: "kisisel", diff: 1 },
-  { title: "Günü planla (5 dk)", icon: "📝", cat: "kisisel", diff: 1 },
-  { title: "Öğlen sosyal medyaya girmeden geçir", icon: "📵", cat: "kisisel", diff: 2 },
-  { title: "Gece 00:00'dan önce yat", icon: "🛏️", cat: "saglik", diff: 2 },
-  { title: "Takım çalışması / haberleşme föyü", icon: "📡", cat: "takim", diff: 2 },
-  { title: "Odayı / masayı topla", icon: "🧹", cat: "kisisel", diff: 1 },
+  { title: "2 litre su iç", icon: "💧", cat: "saglik", diff: 1, freq: "daily" },
+  { title: "45 dk odaklı ders çalış", icon: "📚", cat: "ders", diff: 2, freq: "weekdays" },
+  { title: "10 sayfa kitap oku", icon: "📖", cat: "kisisel", diff: 1, freq: "3x" },
+  { title: "Günü planla (5 dk)", icon: "📝", cat: "kisisel", diff: 1, freq: "daily" },
+  { title: "Öğlen sosyal medyaya girmeden geçir", icon: "📵", cat: "kisisel", diff: 2, freq: "weekdays" },
+  { title: "Gece 00:00'dan önce yat", icon: "🛏️", cat: "saglik", diff: 2, freq: "weekdays" },
+  { title: "Takım çalışması / haberleşme föyü", icon: "📡", cat: "takim", diff: 2, freq: "2x" },
+  { title: "Odayı / masayı topla", icon: "🧹", cat: "kisisel", diff: 1, freq: "2x" },
 ];
+// Sıklık seçenekleri: her yerde aynı
+const FREQS = [["daily", "Her gün"], ["weekdays", "Hafta içi"], ["3x", "Haftada 3"], ["2x", "Haftada 2"], ["1x", "Haftada 1"]];
+const FREQ_DAYS = { weekdays: [0, 1, 2, 3, 4], "3x": [0, 2, 4], "2x": [1, 3], "1x": [5] };
+const freqData = (f, days) => (f === "daily" ? { type: "daily", days: [] } : f === "custom" ? { type: "weekly", days: [...days].sort() } : { type: "weekly", days: [...FREQ_DAYS[f]] });
+function freqOf(t) {
+  if (t.type === "daily") return "daily";
+  const d = [...(t.days || [])].sort().join(",");
+  return Object.entries(FREQ_DAYS).find(([, v]) => v.join(",") === d)?.[0] || "custom";
+}
+const freqLabel = (t) => { const f = freqOf(t); return f === "custom" ? (t.days || []).map((d) => DAYS[d]).join(" ") : FREQS.find((x) => x[0] === f)[1]; };
+const ROUTINE_CAP = { hafif: 6, orta: 4, yogun: 3 };
+const routineCap = () => +S.prefs.routineCap || ROUTINE_CAP[S.me?.density] || 5;
 const BADGES = [
   { id: "ch1", e: "🏆", n: "İlk Meydan Okuma", test: (s) => (s.stats.challenges || 0) >= 1 },
   { id: "ch10", e: "👑", n: "10 Meydan Okuma", test: (s) => (s.stats.challenges || 0) >= 10 },
@@ -757,7 +769,9 @@ function personaPage() {
       ${pr.weakness ? `<div class="card mt"><div class="label">Zayıf noktan</div><b class="px-font" style="font-size:17px">${BLOCKERS[pr.weakness]}</b><p class="small muted" style="margin:6px 0 0">${BLOCKER_TIPS[pr.weakness]}</p></div>` : ""}
       ${tip ? `<div class="card mt"><div class="label">Eşleştirme</div><p class="small" style="margin:6px 0 0">${esc(tip)}</p></div>` : ""}
       ${sug.length ? `<div class="section-title"><h2>Sana özel öneriler</h2><span class="tiny muted">seçtiklerin eklenir</span></div>
-      ${sug.map((s) => { const on = F["s_" + s.id] !== false; return `<button class="starter ${on ? "on" : ""}" data-a="sug" data-k="${s.id}" style="width:100%;text-align:left"><span class="pill">${{ task: "Görev", reward: "Ödül", chore: "Bar" }[s.kind]}</span><div class="grow"><b>${esc(s.label)}</b><div class="tiny muted">${esc(s.sub)}</div></div><div class="check">${on ? "✓" : ""}</div></button>`; }).join("")}` : ""}
+      <p class="tiny muted" style="margin:-4px 2px 8px">Görevlerin sıklığını sen seç. Haftalık programın "${{ hafif: "hafif", orta: "orta", yogun: "yoğun" }[pr.density] || "orta"}" dediğin için her gün en fazla ${ROUTINE_CAP[pr.density] || 4} sabit iş öneriyorum.</p>
+      ${sug.map((s) => { const dup = s.kind === "task" && similarTo(s.data.title), on = dup ? F["s_" + s.id] === true : F["s_" + s.id] !== false; const fq = F["f_" + s.id] || sugFreq(s); return `<div class="starter ${on ? "on" : ""}" style="flex-wrap:wrap"><button data-a="sug" data-k="${s.id}" class="row grow" style="background:none;border:0;color:inherit;text-align:left;padding:0;gap:10px"><span class="pill">${{ task: "Görev", reward: "Ödül", chore: "Bar" }[s.kind]}</span><div class="grow"><b>${esc(s.label)}</b><div class="tiny muted">${s.kind === "task" ? FREQS.find((x) => x[0] === fq)?.[1] || "" : esc(s.sub)}${dup ? ` · <span class="red">"${esc(dup.title)}" zaten var</span>` : ""}</div></div><div class="check">${on ? "✓" : ""}</div></button>
+        ${on && s.kind === "task" ? `<div class="seg mini" style="width:100%;margin-top:8px;flex-wrap:wrap">${FREQS.map(([v, l]) => `<button data-a="seg" data-k="f_${s.id}" data-v="${v}" class="${fq === v ? "on" : ""}">${l}</button>`).join("")}</div>` : ""}</div>`; }).join("")}` : ""}
       <button class="btn block mt2" data-a="pq-apply">Karakterimi kaydet</button>
       <button class="btn ghost block mt" data-a="pq-prev">‹ Cevaplarımı değiştir</button><div style="height:16px"></div>`;
   }
@@ -791,12 +805,12 @@ function characterCard() {
 
 function applyPersona() {
   const pr = buildProfile(F);
-  const sug = suggestions(pr, S.tasks.filter((t) => !t.deletedAt).map((t) => t.title));
+  const sug = suggestions(pr, S.tasks.filter((t) => !t.deletedAt).map((t) => t.title)).filter((s) => !(s.kind === "task" && similarTo(s.data.title) && F["s_" + s.id] !== true));
   const answers = { ...F };
   let added = 0;
   for (const s of sug) {
     if (answers["s_" + s.id] === false) continue;
-    if (s.kind === "task") { S.tasks.push({ id: uid(), createdAt: dkey(), days: [], date: null, time: "", ...s.data }); added++; }
+    if (s.kind === "task") { S.tasks.push({ id: uid(), createdAt: dkey(), date: null, time: "", ...s.data, ...freqData(answers["f_" + s.id] || sugFreq(s)) }); added++; }
     if (s.kind === "reward" && !S.rewards.some((r) => r.title === s.data.title)) { S.rewards.push({ id: uid(), claims: [], ...s.data }); added++; }
     if (s.kind === "chore" && !S.chores.some((c) => c.id === s.data.id)) { S.chores.push({ ...s.data, last: null, hist: [] }); added++; }
   }
@@ -1052,6 +1066,61 @@ function pastView() {
   <p class="small muted">Son ${PAST_DAYS} günde yapıp işaretlemeyi unuttuğun görevlere dokun. O günün yüzdesi, serin, kalkanın ve (ceza modundaysan) kesilen altın ona göre düzelir. Yanlış dokunursan tekrar dokunup geri al.</p>
   ${blocks || `<div class="card small muted">Son ${PAST_DAYS} günde işaretlenecek görev yok.</div>`}
   <p class="tiny muted mt">Antrenman ve koşuları Gelişim sekmesinden tarih seçerek ekleyebilirsin.</p><div style="height:16px"></div>`;
+}
+/* ---------- Düzenim: tekrar eden işler, sıklık, tekrarlar ---------- */
+const STOP = new Set(["her", "gün", "günde", "günlük", "dakika", "saat", "sadece", "haftada", "hafta", "için", "daha", "yapmak", "yap", "bir", "kadar", "önce", "sonra", "olan", "ile", "veya"]);
+const stems = (t) => new Set(String(t).toLocaleLowerCase("tr").replace(/[^a-zçğıöşü\s]/g, " ").split(/\s+/).filter((w) => w.length >= 4 && !STOP.has(w)).map((w) => w.slice(0, 5)));
+const routineTasks = () => S.tasks.filter((t) => !t.deletedAt && (t.type === "daily" || t.type === "weekly") && !t.examId);
+function similarTo(title, exceptId) {
+  const a = stems(title); if (!a.size) return null;
+  return routineTasks().find((t) => t.id !== exceptId && [...stems(t.title)].some((x) => a.has(x))) || null;
+}
+function dupPairs() {
+  const L = routineTasks(), out = [], ok = S.prefs.dupOk || {};
+  for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+    const key = [L[i].id, L[j].id].sort().join("|"); if (ok[key]) continue;
+    const a = stems(L[i].title); if ([...stems(L[j].title)].some((x) => a.has(x))) out.push([L[i], L[j], key]);
+  }
+  return out;
+}
+function dayLoad() { const L = routineTasks(); return DAYS.map((_, d) => L.filter((t) => t.type === "daily" || (t.days || []).includes(d)).length); }
+function sugFreq(s) { const d = s.data; return d.type === "daily" ? (["sleep"].includes(s.id) ? "weekdays" : "3x") : freqOf(d); }
+function routineNeedsReview() {
+  if (!S.onboarded) return false;
+  const max = Math.max(...dayLoad());
+  return dupPairs().length > 0 || max > routineCap();
+}
+function routineCard() {
+  if (S.prefs.routineSeen === dkey() || !routineNeedsReview()) return "";
+  const d = dupPairs(), max = Math.max(...dayLoad()), daily = routineTasks().filter((t) => t.type === "daily").length;
+  return `<div class="card mt accent"><b class="px-font" style="font-size:16px">🧹 Düzenini gözden geçir</b>
+    <p class="small muted" style="margin:6px 0 10px">${d.length ? `Aynı iş gibi görünen ${d.length} görev çifti var (ör. "${esc(d[0][0].title)}" ve "${esc(d[0][1].title)}"). ` : ""}${max > routineCap() ? `Bazı günlerde ${max} sabit iş düşüyor${daily ? `, ${daily} tanesi her gün` : ""}. ` : ""}Hangisinin ne sıklıkla olacağını birlikte ayarlayalım; 1 dakika sürer.</p>
+    <div class="row"><button class="btn sm grow" data-a="routine-open">Düzenle</button><button class="btn sm ghost grow" data-a="routine-later">Sonra</button></div></div>`;
+}
+function routineView() {
+  const L = routineTasks(), load = dayLoad(), cap0 = routineCap(), pairs = dupPairs();
+  const paused = S.tasks.filter((t) => t.paused && t.deletedAt);
+  const row = (t) => { const f = freqOf(t), g = t.goal && goalById(t.goal); return `<div class="card" style="padding:12px">
+    <div class="row between"><div class="grow"><b>${t.icon || "•"} ${esc(t.title)}</b><div class="tiny muted">${g ? `🎯 Hedef: ${esc(g.title)} · ` : ""}${freqLabel(t)}</div></div><button class="btn sm ghost" data-a="rt-pause" data-id="${t.id}">Durdur</button></div>
+    <div class="seg mini mt" style="flex-wrap:wrap">${FREQS.map(([v, l]) => `<button data-a="rt-freq" data-id="${t.id}" data-v="${v}" class="${f === v ? "on" : ""}">${l}</button>`).join("")}<button data-a="rt-custom" data-id="${t.id}" class="${f === "custom" || UI.rtCustom === t.id ? "on" : ""}">Gün seç</button></div>
+    ${UI.rtCustom === t.id ? `<div class="seg days mt">${DAYS.map((d, i) => `<button data-a="rt-day" data-id="${t.id}" data-v="${i}" class="${t.type === "daily" || (t.days || []).includes(i) ? "on" : ""}">${d}</button>`).join("")}</div>` : ""}</div>`; };
+  return `<div class="row between"><h2>Düzenim</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Burada sadece <b>tekrar eden</b> işlerin var. Her birinin ne sıklıkla olacağını sen belirle; tek seferlik işler planlayıcıda kalır.</p>
+  <div class="card"><div class="row between"><b class="small">Günlük sabit iş yükü</b><span class="tiny muted">sınır: günde ${cap0}</span></div>
+    <div class="row" style="gap:6px;align-items:flex-end;height:70px;margin-top:8px">${load.map((n, i) => `<div class="grow center"><div style="height:${Math.min(50, n * 8)}px;background:${n > cap0 ? "var(--warn)" : "var(--acc)"};border-radius:4px"></div><div class="tiny">${n}</div><div class="tiny muted">${DAYS[i]}</div></div>`).join("")}</div>
+    <div class="tiny muted mt">Günde en fazla kaç sabit iş istersin?</div><div class="seg grid4" style="grid-template-columns:repeat(5,minmax(0,1fr));margin-top:6px">${[3, 4, 5, 6, 8].map((n) => `<button data-a="seg" data-k="rtCap" data-v="${n}" class="${cap0 === n ? "on" : ""}">${n}</button>`).join("")}</div></div>
+  ${pairs.map(([a, b, key]) => `<div class="card warnbox"><b class="small">Bunlar aynı iş mi?</b><div class="small" style="margin:6px 0 10px">"${esc(a.title)}" <span class="muted">(${freqLabel(a)})</span> ve "${esc(b.title)}" <span class="muted">(${freqLabel(b)})</span></div>
+    <div class="stack"><button class="btn sm block" data-a="rt-keep" data-k="${a.id}" data-d="${b.id}">"${esc(a.title)}" kalsın</button><button class="btn sm block" data-a="rt-keep" data-k="${b.id}" data-d="${a.id}">"${esc(b.title)}" kalsın</button><button class="btn sm ghost block" data-a="rt-diff" data-v="${key}">İkisi farklı, ikisi de kalsın</button></div>
+    <p class="tiny muted" style="margin:6px 0 0">Silinen görevin geçmiş kayıtları ve XP'si korunur; hedefe bağlıysa hedef kalan göreve bağlanır.</p></div>`).join("")}
+  ${L.map(row).join("") || `<div class="card small muted">Tekrar eden görevin yok.</div>`}
+  ${paused.length ? `<div class="section-title"><h2>Durdurulanlar</h2></div>${paused.map((t) => `<div class="card row between"><span class="small">${t.icon || "•"} ${esc(t.title)}</span><button class="btn sm ghost" data-a="rt-resume" data-id="${t.id}">Devam ettir</button></div>`).join("")}` : ""}
+  <button class="btn block mt2" data-a="routine-done">Tamam</button><div style="height:16px"></div>`;
+}
+function setTaskFreq(t, data) {
+  Object.assign(t, data);
+  const g = t.goal && goalById(t.goal);
+  if (g && g.type === "aliskanlik") { g.days = data.type === "daily" ? [0, 1, 2, 3, 4, 5, 6] : [...data.days]; }
+  _plan = null; save();
 }
 /* ----- Haftalık meydan okumalar ----- */
 const CH_TEMPLATES = [
@@ -1552,13 +1621,17 @@ function renderOnboarding() {
     ${avatarEditor()}
     <button class="btn block mt2" data-a="onb-next">Devam</button></div>`;
   if (st === 2) {
-    F.starters ||= [0, 1, 2, 5];
+    F.starters ||= [0, 2, 3];
+    F.sfreq ||= Object.fromEntries(STARTERS.map((t, i) => [i, t.freq]));
+    const daily = F.starters.filter((i) => F.sfreq[i] === "daily").length;
     return `<div class="onb">${dots}
-    <h2>İlk görevlerini seç</h2>
-    <p class="muted small">Bunlar her gün tekrarlanır. Sonra istediğin gibi düzenleyebilir, yenilerini ekleyebilirsin.</p>
-    <div class="mt">${STARTERS.map((t, i) => `<div class="starter ${F.starters.includes(i) ? "on" : ""}" data-a="starter" data-i="${i}">
-      <span style="font-size:22px">${t.icon}</span><div class="grow"><b>${esc(t.title)}</b><div class="tiny muted">${CATS[t.cat].label} · ${DIFFS[t.diff].label} · ${DIFFS[t.diff].xp} XP</div></div>
-      <div class="check">${F.starters.includes(i) ? "✓" : ""}</div></div>`).join("")}</div>
+    <h2>İlk alışkanlıkların</h2>
+    <p class="muted small">İstersen birkaçını seç, <b>ne sıklıkla</b> olacağını da sen belirle. Az başlamak daha iyi: sonra Plan'dan istediğin gibi eklersin. Hiç seçmeden de devam edebilirsin.</p>
+    <div class="mt">${STARTERS.map((t, i) => { const on = F.starters.includes(i); return `<div class="starter ${on ? "on" : ""}" data-a="starter" data-i="${i}" style="flex-wrap:wrap">
+      <span style="font-size:22px">${t.icon}</span><div class="grow"><b>${esc(t.title)}</b><div class="tiny muted">${CATS[t.cat].label} · ${on ? FREQS.find((x) => x[0] === F.sfreq[i])[1] : "seçmek için dokun"}</div></div>
+      <div class="check">${on ? "✓" : ""}</div>
+      ${on ? `<div class="seg mini" style="width:100%;margin-top:8px;flex-wrap:wrap">${FREQS.map(([v, l]) => `<button data-a="starter-freq" data-i="${i}" data-v="${v}" class="${F.sfreq[i] === v ? "on" : ""}">${l}</button>`).join("")}</div>` : ""}</div>`; }).join("")}</div>
+    ${daily > 3 ? `<div class="note mt">Her gün ${daily} iş seçtin. Başlangıç için 2-3 tanesi yeterli; diğerlerini haftada birkaç güne çekmek seriyi korumayı kolaylaştırır.</div>` : ""}
     <button class="btn block mt2" data-a="onb-next">Devam</button></div>`;
   }
   return `<div class="onb">${dots}
@@ -1601,6 +1674,7 @@ function backupView() {
 /* ----- Bugün düzeni ----- */
 const TODAY_BLOCKS = [
   ["room", "🧍 Karakter ve oda", "Karakterin, level, seri, altın"],
+  ["routine", "🧹 Düzen önerisi", "Aynı iş iki kez ya da gün çok doluysa"],
   ["past", "🕰 Unutulan işaretlemeler", "Dün işaretsiz kalan görevler"],
   ["nudge", "⏳ Gün sonu uyarısı", "Akşam kalan görev hatırlatması"],
   ["focus", "🎧 Odak sayacı", "Sadece odak modu açıkken"],
@@ -1709,7 +1783,7 @@ function renderToday() {
     roomMini: `<div class="card row mt" style="gap:12px"><div class="grow"><div class="row between"><span class="title-badge">LV ${li.level} · ${titleOf(li.level)}</span><span class="tiny muted">${li.into}/${li.need} XP</span></div>${xpBlocks(li.pct)}<div class="tiny muted">Seri ${st.total} · Altın ${S.gold}${S.me?.penalty ? "" : ` · Kalkan ${S.shields}`}</div></div></div>`,
     report: reportCard(), focusweek: focusOfWeek(), pet: petAdoptCard(), nudge, sleep: sleepCard(), ibadet: ibadetCard(), focus: focusCard,
     goalsug: goalSuggestCard(), barrier: barNudgeCard(), meds: medsCard(), workout: workoutCard, free: !S.freeEnc && freeEnsure() && freeCheckinCard(), school: todaySchool(),
-    life: lifeAlertsCard(), energy: energyCard(), past: pastCard(), challenge: challengeCard(),
+    life: lifeAlertsCard(), energy: energyCard(), past: pastCard(), routine: routineCard(), challenge: challengeCard(),
     plan: `${planSection()}
   ${ds.s ? `<div class="row between tiny muted" style="margin:10px 2px 4px"><span>Bugün</span><b class="${doneCount === ds.s ? "green" : ""}">${doneCount}/${ds.s}</b></div><div class="daybar" style="margin:0 2px 12px">${Array.from({ length: ds.s }, (_, i) => `<div class="${i < doneCount ? "on" : ""}"></div>`).join("")}</div>` : ""}`,
     chores: (() => { const due = S.chores.filter((c) => choreState(c).status !== "ok"); return due.length ? `<div class="section-title"><h2>Sorumluluklar</h2><span class="small muted">${due.length}</span></div>${due.map((c) => choreRow(c, true)).join("")}` : ""; })(),
@@ -1723,7 +1797,7 @@ function renderToday() {
     <button class="btn ghost grow" data-a="focus-open">Odak modu</button>
     <button class="btn ghost grow" data-a="add-task" data-v="repeat">＋ Tekrar eden görev</button>
   </div>
-  <button class="btn ghost block mt" data-a="layout-open">⚙︎ Bugün ekranını düzenle</button>`;
+  <div class="row mt"><button class="btn ghost grow" data-a="routine-open">🧹 Düzenim</button><button class="btn ghost grow" data-a="layout-open">⚙︎ Ekranı düzenle</button></div>`;
 }
 function questHtml(t, xpGiven, opt = {}) {
   const done = xpGiven !== undefined;
@@ -2562,7 +2636,7 @@ function syncHabitTask(g) {
   let t = S.tasks.find((x) => x.id === g.taskId);
   const days = [...(g.days || [])].sort();
   const data = { title: g.title, icon: "🔁", cat: CAT_OF_STAT[g.stat] || "kisisel", diff: 2, type: days.length === 7 ? "daily" : "weekly", days: days.length === 7 ? [] : days, time: g.time || "", goal: g.id, deletedAt: g.status === "aktif" ? null : t?.deletedAt || dkey() };
-  if (t) Object.assign(t, data);
+  if (t) { if (t.keepTitle) { delete data.title; delete data.icon; delete data.cat; delete data.diff; } Object.assign(t, data); }
   else { t = { id: uid(), createdAt: dkey(), date: null, ...data }; S.tasks.push(t); g.taskId = t.id; }
 }
 
@@ -3045,8 +3119,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.35";
+const APP_VERSION = "2.36";
 const CHANGELOG = [
+  { v: "2.36", t: "Düzenim", items: ["🧹 Bugün'ün altında <b>Düzenim</b>: tekrar eden her işin sıklığını sen seç (her gün, hafta içi, haftada 3/2/1, gün seç) ya da durdur", "Aynı iş iki kez varsa (ör. bir hedef ve bir görev ikisi de kitap okuma) sorar, birini tutarsın; geçmişin korunur", "Günde kaç sabit iş istediğini sen belirlersin; gün dolunca uyarır", "İlk kurulum ve karakter testi artık hiçbir şeyi kendiliğinden her güne koymuyor; her önerinin sıklığını sen seçiyorsun"] },
   { v: "2.35", t: "Spor 3.0", items: ["🏋️ Test yok: 7 kısa soruyla (hedef, geçmiş, kendini nasıl gördüğün, elindeki ekipman, günler, süre, ağrı) program", "Ekipmana göre hareket: sadece vücut ağırlığı, dambıl, Z bar, barfiks barı, sandalye", "🏁 Antrenman sonunda <b>Nasıl geçti?</b> Her hareket için Kolaydı / Tam / Zordu / Yapamadım: ağırlık, tekrar, set ya da zorluk basamağı (duvar şınavı → dizüstü → şınav…) buna göre değişir", "ⓘ Her harekette <b>nasıl yapılır</b>: çalışan kaslar haritası, adımlar, sık hatalar, YouTube videosu", "Eski programın çalışmaya devam eder; Spor → Soruları güncelle ile yenisine geçebilirsin (ağırlıkların korunur)"] },
   { v: "2.34", t: "Tam hatırlamıyorum", items: ["🤷 Bir görevi yaptın ama hangi gün olduğunu hatırlamıyorsan: <b>Bu hafta bir ara / Geçen hafta / Daha önce</b>. XP'si verilir, hiçbir güne ya da seriye yazılmaz", "Özgürlük'te hatırlamadığın günleri tek tek ya da toplu <b>Hatırlamıyorum</b> diye geçebilirsin; hatırlatma durur, kayma sayılmaz"] },
   { v: "2.33", t: "Özgürlük: geçmiş günler", items: ["🗓 Özgürlük'te <b>Geçmiş günler</b>: son 14 günden istediğine dokunup gir ya da düzelt (ör. dün kaydıysan dünü kayma yap)", "Temiz gün serisi, hedef altı gün sayısı ve haftalık sayılar ona göre yeniden hesaplanır", "🆘 kaydında yanlış seçtiysen (dayandım/kaydım) o günün girişinden düzeltebilirsin", "Dünün girişi eksikse Bugün kartı artık gün boyu hatırlatır"] },
@@ -3510,6 +3585,7 @@ const A = {
   "close-sheet": () => { if (swTimer) { clearInterval(swTimer.id); swTimer = null; } closeSheet(); render(); },
   "close-lvl": (el) => el.closest(".levelup").remove(),
   seg: (el) => {
+    if (el.dataset.k === "rtCap") { S.prefs.routineCap = +el.dataset.v; save(); rerenderSheet(); return render(); }
     if (el.dataset.k === "finalMode") { S.prefs.finalMode = el.dataset.v; _plan = null; save(); return render(); }
     if (el.dataset.k === "exprep") { const e = S.school.exams.find((x) => x.id === UI.examId); if (e) { e.prep = +el.dataset.v; syncPrepTasks(); save(); } return rerenderSheet(); }
     F[el.dataset.k] = el.dataset.v; rerenderSheet() || (sheetFn ? null : render());
@@ -3529,13 +3605,14 @@ const A = {
     UI.onbStep++;
     render();
   },
+  "starter-freq": (el) => { F.sfreq[+el.dataset.i] = el.dataset.v; render(); },
   starter: (el) => {
     const i = +el.dataset.i;
     F.starters = F.starters.includes(i) ? F.starters.filter((x) => x !== i) : [...F.starters, i];
     render();
   },
   "onb-finish": () => {
-    (F.starters || []).forEach((i) => S.tasks.push({ id: uid(), ...STARTERS[i], type: "daily", createdAt: dkey() }));
+    (F.starters || []).forEach((i) => { const { freq, ...t } = STARTERS[i]; S.tasks.push({ id: uid(), ...t, ...freqData(F.sfreq?.[i] || freq), createdAt: dkey() }); });
     S.rewards = [
       { id: uid(), title: "1 bölüm dizi / film", icon: "📺", mode: "gold", cost: 120, repeat: true, claims: [] },
       { id: uid(), title: "Sevdiğim yerden yemek", icon: "🍔", mode: "level", level: 5, repeat: false, claims: [] },
@@ -3559,6 +3636,10 @@ const A = {
     if (F.type === "weekly" && !F.days.length) return toast("En az bir gün seç");
     const data = { title: cap(F.title), icon: F.icon, cat: F.cat, diff: +F.diff, type: F.type, days: F.type === "weekly" ? F.days : [], date: F.type === "once" ? F.date || dkey() : null, due: F.type === "once" ? F.due || "" : "", time: F.time || "", goal: F.goal || null, project: F.project || null, min: +F.min || 0, imp: F.imp === "1" || F.imp === true };
     if (F.type === "range") { data.from = F.from; data.to = F.to; data.examId = F.examId; }
+    if (!F.id && data.type !== "once" && data.type !== "range") {
+      const dup = similarTo(data.title);
+      if (dup && !confirm(`"${dup.title}" zaten var (${freqLabel(dup)}). Yine de ayrı bir görev olarak eklensin mi?\n\nİptal dersen ekleme yapmam; mevcut görevi Düzenim'den ayarlayabilirsin.`)) return;
+    }
     if (F.id) Object.assign(S.tasks.find((x) => x.id === F.id), data);
     else S.tasks.push({ id: uid(), createdAt: dkey(), ...data });
     const back = F.backTo || (F.id && F.project);
@@ -4248,6 +4329,12 @@ const A = {
     if (g) { Object.assign(g, data); if (g.status === "taslak") { g.status = "aktif"; g.start = today; } }
     else { g = newGoal(data, today); S.goals ||= []; S.goals.push(g); }
     spreadDue(g, today);
+    if (g.type === "aliskanlik" && !g.taskId) {
+      const dup = similarTo(g.title);
+      if (dup && !dup.goal && confirm(`"${dup.title}" görevi zaten var (${freqLabel(dup)}). Bu alışkanlık hedefi o göreve bağlansın mı?\n\nTamam: aynı görev, sıklığı hedefteki günler olur. İptal: ayrı bir görev oluşturulur.`)) {
+        g.taskId = dup.id; dup.goal = g.id; dup.keepTitle = 1;
+      }
+    }
     if (g.type === "aliskanlik") syncHabitTask(g);
     save(); render();
     toast(F.id ? "Hedef güncellendi" : "Hedef oluşturuldu 🎯");
@@ -4439,6 +4526,34 @@ const A = {
     } catch (e) { toast(e.message); }
   },
   "past-open": () => openSheet(pastView, true),
+  "routine-open": () => { UI.rtCustom = null; openSheet(routineView, true); },
+  "routine-later": () => { S.prefs.routineSeen = dkey(); save(); render(); },
+  "routine-done": () => { S.prefs.routineSeen = dkey(); save(); closeSheet(); render(); },
+  "rt-freq": (el) => { const t = S.tasks.find((x) => x.id === el.dataset.id); if (!t) return; UI.rtCustom = null; setTaskFreq(t, freqData(el.dataset.v)); rerenderSheet(); render(); },
+  "rt-custom": (el) => { UI.rtCustom = UI.rtCustom === el.dataset.id ? null : el.dataset.id; rerenderSheet(); },
+  "rt-day": (el) => {
+    const t = S.tasks.find((x) => x.id === el.dataset.id); if (!t) return;
+    const cur = t.type === "daily" ? [0, 1, 2, 3, 4, 5, 6] : [...(t.days || [])], d = +el.dataset.v;
+    const next = cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d];
+    if (!next.length) return toast("En az bir gün kalsın; istemiyorsan Durdur");
+    setTaskFreq(t, next.length === 7 ? { type: "daily", days: [] } : { type: "weekly", days: next.sort() }); rerenderSheet(); render();
+  },
+  "rt-pause": (el) => {
+    const t = S.tasks.find((x) => x.id === el.dataset.id); if (!t) return;
+    t.deletedAt = dkey(); t.paused = 1; const g = t.goal && goalById(t.goal); if (g && g.type === "aliskanlik" && g.status === "aktif") { g.status = "durdu"; t.pausedGoal = g.id; }
+    _plan = null; save(); rerenderSheet(); render(); toast("Durduruldu; istediğinde devam ettirebilirsin");
+  },
+  "rt-resume": (el) => {
+    const t = S.tasks.find((x) => x.id === el.dataset.id); if (!t) return;
+    t.deletedAt = null; t.paused = 0; const g = t.pausedGoal && goalById(t.pausedGoal); if (g) { g.status = "aktif"; delete t.pausedGoal; }
+    _plan = null; save(); rerenderSheet(); render();
+  },
+  "rt-keep": (el) => {
+    const keep = S.tasks.find((x) => x.id === el.dataset.k), drop = S.tasks.find((x) => x.id === el.dataset.d); if (!keep || !drop) return;
+    if (drop.goal && !keep.goal) { const g = goalById(drop.goal); keep.goal = drop.goal; keep.keepTitle = 1; if (g) { if (g.taskId === drop.id) g.taskId = keep.id; if (g.type === "aliskanlik") g.days = keep.type === "daily" ? [0, 1, 2, 3, 4, 5, 6] : [...keep.days]; } }
+    drop.deletedAt = dkey(); drop.mergedInto = keep.id; _plan = null; save(); rerenderSheet(); render(); toast(`"${keep.title}" kaldı`);
+  },
+  "rt-diff": (el) => { S.prefs.dupOk ||= {}; S.prefs.dupOk[el.dataset.v] = 1; save(); rerenderSheet(); render(); },
   "quick-open": () => openSheet(quickView, true),
   "quick-tog": (el) => {
     const { id, k } = el.dataset;
@@ -4579,7 +4694,7 @@ const A = {
   },
   "like-skip": () => { allActivities(F).forEach(([id]) => { if (!F["l_" + id]) F["l_" + id] = "meh"; }); rerenderSheet(); },
   tog: (el) => { F[el.dataset.k] = !F[el.dataset.k]; rerenderSheet(); },
-  sug: (el) => { const k = "s_" + el.dataset.k; F[k] = F[k] === false; rerenderSheet(); },
+  sug: (el) => { const k = "s_" + el.dataset.k; F[k] = !el.closest(".starter")?.classList.contains("on"); rerenderSheet(); },
   "card-open": () => openSheet(characterCard, true),
   "chore-done": (el) => {
     const c = S.chores.find((x) => x.id === el.dataset.id);
