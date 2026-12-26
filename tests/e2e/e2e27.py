@@ -15,7 +15,7 @@ async def main():
         await pg.clock.install(time=datetime.datetime(2026,12,9,15,0,tzinfo=datetime.timezone.utc))
         await pg.goto("http://localhost:8797/")
         T=lambda i,t,ic:{"id":i,"title":t,"icon":ic,"cat":"ders","diff":2,"type":"daily","days":[],"createdAt":"2026-12-01"}
-        st={"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","theme":"dark","checklistDone":1},"xp":300,
+        st={"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","look":"klasik","theme":"dark","checklistDone":1},"xp":300,
             "tasks":[T("a","45 dk odaklı ders çalış","📚"),T("b","2 litre su iç","💧"),T("c","10 sayfa kitap oku","📖")],
             "me":{"done":True,"cls":"S","goals":[],"wants":[],"hatedCats":[],"likes":[],"hates":[],"peak":"aksam","injuries":{},"chores":[]}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")

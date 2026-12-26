@@ -16,7 +16,7 @@ async def main():
         await pg.clock.install(time=datetime.datetime(2026,12,9,15,0,tzinfo=datetime.timezone.utc))
         await pg.goto("http://localhost:8789/")
         T=lambda i,t,g:{"id":i,"title":t,"icon":"🎯","cat":"proje","diff":2,"type":"daily","days":[],"createdAt":"2026-12-01","goal":g}
-        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","theme":"dark"},"xp":300,
+        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","look":"klasik","theme":"dark"},"xp":300,
               "tasks":[T("t1","Hedef adımı: Çiğdem EP'yi bitirmek","g1"),T("t2","Hedef adımı: Finallerde EMT'yi geçmek","g2")],
               "projects":{"list":[{"id":"p1","name":"Çiğdem EP","icon":"🎤","type":"muzik","status":"aktif","items":[{"id":"a","title":"Parça 1","stage":6},{"id":"b","title":"Parça 3","stage":3},{"id":"c","title":"Parça 4","stage":1}],"log":[],"weeklyMin":240}],"wishes":[],"presetDone":True},
               "me":{"done":True,"cls":"S","goals":[{"id":"g1","title":"Çiğdem EP'yi bitirmek","stat":"zanaat"},{"id":"g2","title":"Finallerde EMT'yi geçmek","stat":"zihin"}],"hatedCats":[],"likes":[],"hates":[],"wants":[],"peak":"aksam","injuries":{},"chores":[]}}

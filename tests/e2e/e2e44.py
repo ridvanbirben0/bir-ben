@@ -16,7 +16,7 @@ async def main():
         old={"createdAt":1764579600000,"goal":"kas","level":1,"days":[0,2,4],"next":0,"minutes":45,"injuries":{},"workouts":[{"id":"w0","name":"A","exercises":[{"key":"goblet","sets":3,"repMin":8,"repMax":12,"weight":17,"rest":90}]}]}
         c=lambda i,code,d,s,e: {"id":i,"code":code,"name":code,"slots":[{"d":d,"s":s,"e":e,"room":""}],"attend":True}
         school={"courses":[c("a","MME",0,"10:20","12:00"),c("b","EED",1,"08:30","16:10")],"exams":[],"att":{},"term":{"start":"2026-09-28","end":"2026-12-31","holidays":[]}}
-        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-01","prefs":{"theme":"light","checklistDone":1,"seenVersion":"9.9"},"xp":5000,"gold":10,"tasks":[{"id":"a","title":"Kargo","icon":"X","cat":"ev","diff":1,"type":"daily","days":[],"time":"14:00","createdAt":"2026-12-01"}],"school":school,"meta":{"lastRoll":"2026-12-23"},
+        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-01","prefs":{"theme":"light","checklistDone":1,"seenVersion":"9.9","look":"klasik"},"xp":5000,"gold":10,"tasks":[{"id":"a","title":"Kargo","icon":"X","cat":"ev","diff":1,"type":"daily","days":[],"time":"14:00","createdAt":"2026-12-01"}],"school":school,"meta":{"lastRoll":"2026-12-23"},
             "fitness":{"tests":[],"sessions":[],"runs":[],"program":old,"active":None},
             "me":{"done":True,"cls":"S","goals":[],"wants":[],"hatedCats":[],"likes":[],"hates":[],"peak":"sabah","injuries":{},"chores":[]}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")

@@ -15,7 +15,7 @@ async def main():
         pg.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
         await pg.clock.install(time=datetime.datetime(2026,12,10,15,0,tzinfo=datetime.timezone.utc))  # Per 18:00
         await pg.goto("http://localhost:8780/")
-        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","theme":"dark"},"tasks":[],
+        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","look":"klasik","theme":"dark"},"tasks":[],
               "me":{"done":True,"cls":"S","goals":[],"hatedCats":[],"likes":[],"hates":[],"wants":[],"peak":"aksam","injuries":{},"chores":[]}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")
         await pg.evaluate("""import('./js/fitness.js').then(m=>{const s=JSON.parse(localStorage.getItem('birben-v1'));const t={date:'2026-12-01',pushups:20,plank:60,squats:30,rowW:12,rowR:10,pressW:8,pressR:10,barW:7};

@@ -15,7 +15,7 @@ async def main():
         # şifreli blob üret (başka cihazdan gelmiş gibi)
         blob = await pg.evaluate("""(async()=>{const v=await import('/js/vault.js'); const salt=v.newSalt(); const key=await v.deriveKey('123456',salt);
           const b=await v.seal({on:{sigara:true},cfg:{sigara:{base:10}},log:{},initDone:true,pinHash:'x',pinLen:6,encSalt:salt},{key,salt}); return {...b,len:6};})()""")
-        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9"},"xp":50,"tasks":[],"freeEnc":blob,
+        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9","look":"klasik"},"xp":50,"tasks":[],"freeEnc":blob,
             "me":{"done":True,"cls":"S","goals":[],"wants":[],"hatedCats":[],"likes":[],"hates":[],"peak":"sabah","injuries":{},"chores":[]}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")
         await pg.reload(); await pg.wait_for_timeout(1500)

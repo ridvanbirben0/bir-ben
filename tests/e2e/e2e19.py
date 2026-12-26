@@ -15,7 +15,7 @@ async def run(theme, hour, tag):
         pg.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
         await pg.clock.install(time=datetime.datetime(2026,12,10,hour,0,tzinfo=datetime.timezone.utc))
         await pg.goto("http://localhost:8785/")
-        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","theme":theme},"tasks":[],"xp":6000,
+        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","look":"klasik","theme":theme},"tasks":[],"xp":6000,
               "stats":{"workouts":12,"perfectDays":11,"bestStreak":31},"garage":{"vehicles":[{"id":"v","name":"Motor","type":"motor","km":100,"kmDate":"2026-12-01","items":[],"docs":[],"fuel":[],"log":[]}]},
               "me":{"done":True,"cls":"S","goals":[],"hatedCats":[],"likes":[],"hates":[],"wants":[],"peak":"aksam","injuries":{},"chores":[]}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")

@@ -15,7 +15,7 @@ async def main():
         await pg.goto("http://localhost:8799/")
         log={f"2026-12-{d}":{"kalkan":"temiz"} for d in range(10,19)}
         free={"on":{"kalkan":True},"cfg":{"kalkan":{"start":"2026-12-10","alias":"Kalkan"}},"log":log,"urges":[],"pinHash":None,"xpGiven":{},"initDone":True}
-        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9"},"xp":5000,"gold":10,"free":free,"meta":{"lastRoll":"2026-12-24"},"tasks":[
+        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9","look":"klasik"},"xp":5000,"gold":10,"free":free,"meta":{"lastRoll":"2026-12-24"},"tasks":[
             {"id":"o1","title":"Kargo","icon":"📦","cat":"ev","diff":1,"type":"once","date":"2026-12-28","createdAt":"2026-12-15"},
             {"id":"w1","title":"Toplantı","icon":"🤝","cat":"takim","diff":2,"type":"weekly","days":[0],"createdAt":"2026-12-10"}],
             "me":{"done":True,"cls":"S","goals":[],"wants":[],"hatedCats":[],"likes":[],"hates":[],"peak":"sabah","injuries":{},"chores":[]}}

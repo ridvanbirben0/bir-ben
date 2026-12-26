@@ -15,7 +15,7 @@ async def main():
         pg.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
         await pg.clock.install(time=datetime.datetime(2026,12,9,21,10,tzinfo=datetime.timezone.utc))  # 00:10 TR, 10 Ara
         await pg.goto("http://localhost:8778/")
-        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","theme":"dark"},"tasks":[],
+        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","look":"klasik","theme":"dark"},"tasks":[],
               "me":{"done":True,"cls":"S","goals":[],"hatedCats":[],"likes":[],"hates":[],"wants":[],"peak":"aksam","injuries":{},"chores":[],"bed":"00:00","wake":"08:00","sleepGoal":8}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")
         await pg.reload(); await pg.wait_for_timeout(400)

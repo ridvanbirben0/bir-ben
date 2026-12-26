@@ -15,7 +15,7 @@ async def main():
         pg.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
         await pg.clock.install(time=datetime.datetime(2026,12,10,9,0,tzinfo=datetime.timezone.utc))
         await pg.goto("http://localhost:8782/")
-        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","theme":"dark"},"tasks":[],
+        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","look":"klasik","theme":"dark"},"tasks":[],
               "me":{"done":True,"cls":"S","goals":[],"hatedCats":[],"likes":[],"hates":[],"wants":[],"peak":"aksam","injuries":{},"chores":[]},
               "free":{"on":{"sigara":True},"cfg":{"sigara":{"perDay":12,"mode":"kademeli","pack":95,"start":"2026-12-01"}},"log":{"2026-12-08":{"sigara":8},"2026-12-09":{"sigara":7}},"urges":[],"xpGiven":{},"initDone":True}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")
@@ -29,7 +29,7 @@ async def main():
         await pg.click("[data-a=wsh-new]"); await pg.fill("[data-in=title]", "yeni kulaklık"); await pg.fill("[data-in=price]", "2500"); await pg.click("[data-a=wsh-save]")
         await pg.wait_for_timeout(300)
         await pg.screenshot(path=OUT+"/s4/w1.png", full_page=True)
-        await pg.click("[data-a=go-me]"); await pg.click("[data-a=go-garage]"); await pg.click("[data-a=veh-new] >> nth=0")
+        await pg.click("[data-a=go-back]"); await pg.click("[data-a=go-garage]"); await pg.click("[data-a=veh-new] >> nth=0")
         await pg.fill("[data-in=name]", "motorum"); await pg.fill("[data-in=km]", "18500"); await pg.click("[data-a=veh-save]"); await pg.wait_for_timeout(200)
         await pg.click("[data-a=km-upd]"); await pg.fill("[data-in=km]", "19100"); await pg.click("[data-a=km-save]"); await pg.wait_for_timeout(200)
         await pg.click("[data-a=fuel-new]"); await pg.fill("[data-in=liters]", "9,5"); await pg.fill("[data-in=cost]", "420"); await pg.click("[data-a=fuel-save]")

@@ -16,7 +16,7 @@ async def main():
         log={f"2026-12-{d}":{"kalkan":"temiz","sosyal":60} for d in range(10,23)}  # 23 (dün) boş
         free={"on":{"kalkan":True,"sosyal":True},"cfg":{"kalkan":{"start":"2026-12-10","alias":"Kalkan"},"sosyal":{"start":"2026-12-10","goalMin":60}},"log":log,
               "urges":[{"t":1766500000000,"day":"2026-12-22","tracker":"kalkan","feeling":"stresli","place":"ev","resisted":True,"alts":[]}],"pinHash":None,"xpGiven":{},"initDone":True}
-        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9"},"xp":100,"gold":10,"free":free,"tasks":[],
+        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9","look":"klasik"},"xp":100,"gold":10,"free":free,"tasks":[],
             "me":{"done":True,"cls":"S","goals":[],"wants":[],"hatedCats":[],"likes":[],"hates":[],"peak":"sabah","injuries":{},"chores":[]}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")
         await pg.reload(); await pg.wait_for_timeout(1500)

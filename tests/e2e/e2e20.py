@@ -20,7 +20,7 @@ async def main():
         comp.update({f"2026-12-0{d}":{"a":20} for d in range(1,7)})
         bed=lambda k,h,m: int(datetime.datetime.fromisoformat(k+f"T{h:02d}:{m:02d}:00+03:00").timestamp()*1000)
         sl={k:{"bed":bed(k,0,40)-3600_000*0,"wake":bed(k,8,10),"src":"buton","q":""} for k in days[:5]}
-        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-11-25","prefs":{"seenVersion":"9.9","theme":"dark"},
+        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-11-25","prefs":{"seenVersion":"9.9","look":"klasik","theme":"dark"},
               "tasks":[T("a","Kitap"),T("b","İngilizce"),T("c","Proje")],"completions":comp,"xp":900,
               "fitness":{"tests":[],"program":None,"sessions":[{"date":"2026-12-08","name":"A","sets":10,"xp":60},{"date":"2026-12-10","name":"B","sets":10,"xp":60}],"active":None,"runs":[{"id":"r","date":"2026-12-12","km":6.2,"min":36,"src":"elle","xp":65}]},
               "health":{"sleep":{"log":sl,"cur":None,"xpGiven":{}},"meds":[],"medLog":{}},

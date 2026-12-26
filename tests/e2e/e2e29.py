@@ -14,7 +14,7 @@ async def run(when, tag):
         pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.clock.install(time=when)
         await pg.goto("http://localhost:8799/")
-        st={"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"lat":38.419,"lon":27.129,"place":"İzmir"},"xp":300,"tasks":[],
+        st={"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"theme":"dark","look":"klasik","checklistDone":1,"lat":38.419,"lon":27.129,"place":"İzmir"},"xp":300,"tasks":[],
             "me":{"done":True,"cls":"S","goals":[],"wants":[],"hatedCats":[],"likes":[],"hates":[],"peak":"aksam","injuries":{},"chores":[]}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")
         await pg.reload(); await pg.wait_for_timeout(1800)

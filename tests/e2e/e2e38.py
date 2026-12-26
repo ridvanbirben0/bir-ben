@@ -14,7 +14,7 @@ async def main():
         await pg.clock.install(time=datetime.datetime(2026,12,23,13,0,tzinfo=datetime.timezone.utc))
         await pg.goto("http://localhost:8799/")
         comp={f"2026-12-{d}":{"a":15,"b":15} for d in range(15,22)}  # 15-21 tamam, 22 (dün) boş
-        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-10","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9"},"xp":500,"gold":50,"shields":0,
+        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-10","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9","look":"klasik"},"xp":500,"gold":50,"shields":0,
             "shieldDays":{"2026-12-22":1},"meta":{"lastRoll":"2026-12-23"},"completions":comp,"tasks":[
             {"id":"a","title":"Kitap oku","cat":"ev","diff":1,"type":"daily","days":[],"createdAt":"2026-12-10"},
             {"id":"b","title":"Ders çalış","cat":"ders","diff":2,"type":"daily","days":[],"createdAt":"2026-12-10"}],

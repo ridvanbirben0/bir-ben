@@ -14,7 +14,7 @@ async def main():
         pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.clock.install(time=datetime.datetime(2026,12,31,7,30,tzinfo=datetime.timezone.utc))
         await pg.goto("http://localhost:8799/")
-        st={"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9"},"xp":300,"tasks":[
+        st={"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9","look":"klasik"},"xp":300,"tasks":[
              {"id":"p1","title":"EP mix","cat":"proje","diff":2,"type":"daily","days":[],"createdAt":"2026-12-01"}],
             "me":{"done":True,"cls":"S","goals":[],"wants":[],"hatedCats":[],"likes":[],"hates":[],"peak":"aksam","injuries":{},"chores":[]}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")

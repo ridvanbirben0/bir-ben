@@ -15,7 +15,7 @@ async def main():
         await pg.clock.install(time=datetime.datetime(2026,12,9,15,0,tzinfo=datetime.timezone.utc))
         await pg.goto("http://localhost:8798/")
         T=lambda i,t,**k:{"id":i,"title":t,"icon":"📌","cat":"kisisel","diff":2,"type":"daily","days":[],"createdAt":"2026-12-01",**k}
-        st={"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","theme":"dark","checklistDone":1},"xp":300,
+        st={"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","look":"klasik","theme":"dark","checklistDone":1},"xp":300,
             "tasks":[T("a","Kitap oku"),T("b","Spor",type="weekly",days=[4]),T("c","Kapak tasarımı",type="once",date="2026-12-12",due="2026-12-20"),T("d","Mail at",type="once",date="2026-12-09",min=15),T("e","Rapor yaz",type="once",date="2026-12-07",min=90)],
             "me":{"done":True,"cls":"S","goals":[],"wants":[],"hatedCats":[],"likes":[],"hates":[],"peak":"aksam","injuries":{},"chores":[]}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")

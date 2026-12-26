@@ -17,7 +17,7 @@ async def main():
         await pg.goto("http://localhost:8793/")
         days=[f"2026-12-{d:02d}" for d in range(2,16)]
         bed=lambda k,h,m: int(datetime.datetime.fromisoformat(k+f"T{h:02d}:{m:02d}:00+03:00").timestamp()*1000)
-        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","theme":"dark"},"xp":300,
+        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","look":"klasik","theme":"dark"},"xp":300,
               "tasks":[{"id":"w1","title":"Ahşap boyama (15 dk)","icon":"🌱","cat":"kisisel","diff":2,"type":"weekly","days":[1,3,5],"createdAt":"2026-12-01"},
                        {"id":"w2","title":"2. el pazarı gezmek (sadece 5 dk)","icon":"🌱","cat":"kisisel","diff":2,"type":"weekly","days":[1,3,5],"createdAt":"2026-12-01"}],
               "completions":{"2026-12-02":{"w2":20},"2026-12-09":{"w2":20}},

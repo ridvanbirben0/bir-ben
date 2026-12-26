@@ -16,7 +16,7 @@ async def main():
         await pg.clock.install(time=datetime.datetime(2026,12,10,9,0,tzinfo=datetime.timezone.utc))
         await pg.goto("http://localhost:8784/")
         T=lambda i,t:{"id":i,"title":t,"icon":"📘","cat":"ders","diff":2,"type":"daily","days":[],"createdAt":"2026-12-01"}
-        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","theme":"dark"},
+        st = {"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","look":"klasik","theme":"dark"},
               "tasks":[T("a","Kitap oku"),T("b","İngilizce"),T("c","Spor yap")],
               "completions":{"2026-12-09":{"a":20,"b":20}},"goldGiven":{"2026-12-09":{"a":10,"b":10}},"xp":40,"gold":20,
               "me":{"done":True,"cls":"S","goals":[],"hatedCats":[],"likes":[],"hates":[],"wants":[],"peak":"aksam","injuries":{},"chores":[]}}

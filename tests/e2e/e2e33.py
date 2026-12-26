@@ -14,7 +14,7 @@ async def main():
         await pg.clock.install(time=datetime.datetime(2026,12,31,7,30,tzinfo=datetime.timezone.utc))
         await pg.goto("http://localhost:8799/")
         log=[{"k":"2026-12-2"+str(i),"cat":"proje","est":45,"act":90} for i in range(4)]
-        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9"},"xp":50,"durLog":log,"tasks":[
+        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9","look":"klasik"},"xp":50,"durLog":log,"tasks":[
             {"id":"p1","title":"Beat yap","cat":"proje","diff":2,"type":"daily","days":[],"createdAt":"2026-12-01"},
             {"id":"d1","title":"Ödev","cat":"ders","diff":2,"type":"daily","days":[],"createdAt":"2026-12-01"}],
             "me":{"done":True,"cls":"S","goals":[],"wants":[],"hatedCats":[],"likes":[],"hates":[],"peak":"aksam","injuries":{},"chores":[]}}

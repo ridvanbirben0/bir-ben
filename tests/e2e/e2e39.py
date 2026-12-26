@@ -13,7 +13,7 @@ async def main():
         pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.clock.install(time=datetime.datetime(2026,12,23,13,0,tzinfo=datetime.timezone.utc))  # çarşamba
         await pg.goto("http://localhost:8799/")
-        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-10","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9"},"xp":100,"gold":10,"meta":{"lastRoll":"2026-12-23"},"tasks":[
+        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-10","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9","look":"klasik"},"xp":100,"gold":10,"meta":{"lastRoll":"2026-12-23"},"tasks":[
             {"id":"o1","title":"Kargo gönder","icon":"📦","cat":"ev","diff":1,"type":"once","date":"2026-12-28","createdAt":"2026-12-15"},
             {"id":"o2","title":"Eski iş","icon":"📦","cat":"ev","diff":1,"type":"once","date":"2026-12-29","createdAt":"2026-12-12"},
             {"id":"w1","title":"Haftalık toplantı","icon":"🤝","cat":"takim","diff":2,"type":"weekly","days":[0],"createdAt":"2026-12-10"}],

@@ -17,7 +17,7 @@ async def main():
         tasks=[T("su","2 litre su iç","💧"),T("ders","45 dk odaklı ders çalış","📚"),T("kit","10 sayfa kitap oku","📖"),T("yat","Gece 00:00'dan önce yat","🛏️"),T("plan","Günü planla (5 dk)","📝"),
                {**T("gk","Her gün kitap okumak","🔁"),"goal":"g1"}]
         goals=[{"id":"g1","title":"Her gün kitap okumak","type":"aliskanlik","stat":"zihin","status":"aktif","days":[0,1,2,3,4,5,6],"taskId":"gk","milestones":[],"start":"2026-12-01"}]
-        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9"},"xp":5000,"gold":10,"tasks":tasks,"goals":goals,
+        st={"onboarded":True,"profile":{"name":"Test"},"createdAt":"2026-12-01","prefs":{"theme":"dark","checklistDone":1,"seenVersion":"9.9","look":"klasik"},"xp":5000,"gold":10,"tasks":tasks,"goals":goals,
             "completions":{"2026-12-20":{"gk":10}},"me":{"done":True,"cls":"S","density":"orta","goals":[],"wants":[],"hatedCats":[],"likes":[],"hates":[],"peak":"sabah","injuries":{},"chores":[]}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")
         await pg.reload(); await pg.wait_for_timeout(1500)

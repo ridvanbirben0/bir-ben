@@ -14,7 +14,7 @@ async def main():
         pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.clock.install(time=datetime.datetime(2026,12,9,15,0,tzinfo=datetime.timezone.utc))
         await pg.goto("http://localhost:8796/")
-        st={"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","theme":"dark","checklistDone":1},"xp":300,"tasks":[],
+        st={"onboarded":True,"profile":{"name":"Rıdvan"},"createdAt":"2026-12-01","prefs":{"seenVersion":"9.9","look":"klasik","theme":"dark","checklistDone":1},"xp":300,"tasks":[],
             "me":{"done":True,"cls":"S","goals":[],"wants":[],"hatedCats":[],"likes":[],"hates":[],"peak":"aksam","injuries":{},"chores":[]}}
         await pg.evaluate(f"localStorage.setItem('birben-v1', {json.dumps(json.dumps(st))})")
         await pg.evaluate("""import('./js/school.js').then(m=>{const s=JSON.parse(localStorage.getItem('birben-v1'));s.school=JSON.parse(JSON.stringify(m.PRESET_DEU_RIDVAN));localStorage.setItem('birben-v1',JSON.stringify(s))})"""); await pg.wait_for_timeout(300)
