@@ -480,3 +480,15 @@ textarea{width:100%;background:var(--field);color:var(--ink);border:2px solid va
 .readable .btn,.readable .label,.readable .chip,.readable .topbar .date,.readable .xp-tag,.readable .diff,.readable .title-badge,.readable .seg button,.readable #tabbar button,.readable .pill,.readable .section-title h2{font-family:inherit;letter-spacing:normal}
 .readable .section-title h2{font-weight:800}
 .readable #undo-bar button,.readable #tabbar *,.readable .toast,.readable .qnum{font-family:inherit;letter-spacing:normal}
+/* iPhone saati hep beyaz çizilir: arkasında her ekranda koyu şerit */
+body::before{content:"";position:fixed;top:0;left:0;right:0;height:var(--safe-top);background:#101319;z-index:200;pointer-events:none}
+.avail{display:flex;flex-direction:column;gap:6px}
+.avail button{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:8px 12px;background:var(--surf);border:2px solid var(--line);border-radius:var(--r);color:var(--ink);font:inherit;text-align:left}
+.avail button b{width:92px;flex:none}
+.avail button.on{border-color:var(--acc)}
+.avail button.on .check{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.avail button:disabled{opacity:.55}
+.wkstrip{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:10px 0 6px;text-align:center}
+.wkstrip i{display:flex;align-items:center;justify-content:center;height:34px;margin-top:4px;border:2px solid var(--line);border-radius:var(--r);font-style:normal}
+.wkstrip .tr{border-color:var(--acc)}.wkstrip .dn{background:var(--ok);border-color:var(--ok);color:var(--acc-ink)}.wkstrip .ms{color:var(--muted);border-style:dashed}
+.wkstrip .now .tiny{color:var(--acc);font-weight:700}

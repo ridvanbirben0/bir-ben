@@ -128,7 +128,8 @@ function todayInfo(st: any, day: string) {
   const comp = (st.completions || {})[day] || {};
   const left = tasks.filter((t) => comp[t.id] === undefined);
   const p = st.fitness?.program;
-  const training = !!p && (p.days || []).includes(wday(day)) && !(st.fitness.sessions || []).some((s: { date: string }) => s.date === day);
+  const wkDays = st.fitness?.weekDays?.[addDay(day, -wday(day))] || p?.days || []; // haftaya özel antrenman günleri
+  const training = !!p && wkDays.includes(wday(day)) && !(st.fitness.sessions || []).some((s: { date: string }) => s.date === day);
   const workout = training ? p.workouts[p.next % p.workouts.length]?.name : null;
   const total = tasks.length + (p && (p.days || []).includes(wday(day)) ? 1 : 0);
   const done = total - left.length - (training ? 1 : 0);

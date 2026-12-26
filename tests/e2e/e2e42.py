@@ -25,6 +25,7 @@ async def main():
         await pg.click("#sheet [data-k=exp][data-v='0']"); await pg.click("#sheet [data-k=str][data-v='0']")
         await pg.click("#sheet [data-a=su-eq][data-v=pull]"); await pg.click("#sheet [data-a=su-eq][data-v=chair]")
         await pg.screenshot(path=OUT+"/sp1.png", full_page=False)
+        for d in (0,2,4): await pg.click(f"#sheet [data-a=su-av][data-v='{d}']")
         await pg.click("#sheet [data-a=su-save]"); await lv(pg)
         s = await pg.evaluate("JSON.parse(localStorage.getItem('birben-v1')).fitness.program")
         for w in s["workouts"]: print(w["name"], [e["key"] for e in w["exercises"]])

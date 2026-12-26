@@ -3,7 +3,7 @@ import {
   EX, GOALS, LEVEL_NAMES, WARMUP, assessLevel, generateProgram, exName, loadLabel, targetText, applyProgression,
   ENERGY, alternatives, planFor, buildSession, pace, runXp, weekStartK, weekKm,
 } from "./fitness.js";
-import { generateProgram3, revise, guessRate, RATES, OVERALL, EXP, STR, CARDIO, muscleMap, MUSCLES, videoUrl, easier, harder } from "./sport.js";
+import { generateProgram3, revise, guessRate, RATES, OVERALL, EXP, STR, CARDIO, muscleMap, MUSCLES, videoUrl, easier, harder, ladderOf } from "./sport.js";
 import { PAL, applyTheme, currentTheme, greeting, sunText, DEFAULT_PLACE } from "./theme.js";
 import { avatarSVG, pixSVG, icon, PLANT, SPROUT, SKINS, HAIR_COLORS, BEARD_COLORS, SHIRTS, PANTS, SHOES, HAIR_STYLES, BEARDS, GLASSES, HATS, OUTFITS, DEFAULT_AVATAR, PRESET_RIDVAN, normalizeAvatar, outfitFor } from "./avatar.js";
 import { cap, allActivities, STATS, CAT_STAT, statLevel, CLASSES, ACTIVITIES, BLOCKERS, BLOCKER_TIPS, MOTIVE_Q, INJURY_REGIONS, CHORE_PRESETS, PEAK_WINDOWS, buildProfile, suggestions, pairingTip } from "./persona.js";
@@ -254,10 +254,32 @@ function todaysTasks(k = dkey()) {
   });
   return list;
 }
+// Antrenman günleri: haftaya özel değişiklik > o tarihte geçerli düzen. Geçmiş günler gün değişince bozulmaz.
 const isTrainingDay = (k) => {
-  const p = S.fitness.program;
-  return !!p && p.days.includes(wday(k)) && dkey(new Date(p.createdAt)) <= k;
+  const f = S.fitness, p = f.program;
+  if (!p) return false;
+  const wk = f.weekDays?.[weekStartOf(k)];
+  if (wk) return wk.includes(wday(k));
+  if (f.sched?.length) { const e = f.sched.filter((x) => x.from <= k).pop(); return !!e && e.days.includes(wday(k)); }
+  return p.days.includes(wday(k)) && dkey(new Date(p.createdAt)) <= k;
 };
+const weekTrain = (ws) => [0, 1, 2, 3, 4, 5, 6].filter((d) => isTrainingDay(addDays(ws, d)));
+// Tek bir tarihi antrenman günü yap / çıkar (o haftaya özel)
+function setTrain(k, on) {
+  const ws = weekStartOf(k), d = wday(k), cur = weekTrain(ws).filter((x) => x !== d);
+  (S.fitness.weekDays ||= {})[ws] = (on ? [...cur, d] : cur).sort();
+  _streak = null; _plan = null;
+}
+// Kalıcı düzen: bugünden itibaren geçerli
+function setSched(days) {
+  const f = S.fitness, k = dkey(), ws = weekStartOf(k), p = f.program;
+  if (!f.sched?.length) f.sched = p ? [{ from: dkey(new Date(p.createdAt)), days: [...p.days] }] : [];
+  const kept = f.weekDays?.[ws] ? weekTrain(ws).filter((d) => d < wday(k)) : null;
+  f.sched = f.sched.filter((x) => x.from < k); f.sched.push({ from: k, days: [...days].sort() });
+  for (const w of Object.keys(f.weekDays || {})) if (w > ws) delete f.weekDays[w];
+  if (kept) f.weekDays[ws] = [...kept, ...days.filter((d) => d >= wday(k))].sort();
+  _streak = null; _plan = null;
+}
 const sessionOn = (k) => S.fitness.sessions.find((s) => s.date === k);
 function dayStat(k) {
   const tasks = k === dkey() ? todaysTasks(k) : S.tasks.filter((t) => scheduledOn(t, k));
@@ -822,9 +844,9 @@ function applyPersona() {
   for (const g of pr.goals) if (!S.goals.some((x) => x.id === g.id || x.title.toLowerCase() === g.title.toLowerCase())) S.goals.push({ ...newGoal({ title: g.title, stat: g.stat }, dkey()), status: "taslak" });
   S.meDraft = null;
   const p = S.fitness.program, lastT = S.fitness.tests[S.fitness.tests.length - 1];
-  if (p && lastT) {
+  if (p && !p.v && lastT) {
     const np = generateProgram(lastT, p.goal, p.days, { minutes: pr.workoutMin, injuries: pr.injuries });
-    np.next = p.next;
+    np.next = p.next; np.createdAt = p.createdAt;
     S.fitness.program = np;
   }
   if (first) { for (const k of Object.keys(STATS)) addStat(k, 10); grant(100, 50, "Karakter kartı"); } else save();
@@ -1751,7 +1773,7 @@ function renderToday() {
     const w = p.workouts[p.next % p.workouts.length];
     workoutCard = s
       ? `<div class="quest done mt"><div class="ic">🏋️</div><div class="grow"><div class="t">Antrenman: ${esc(s.name)}</div><div class="meta"><span>${s.sets} set · ${Math.round(s.dur / 60)} dk</span></div></div><div class="check">✓</div></div>`
-      : `<div class="card workout-hero mt"><div class="row between"><div class="grow"><div class="label" style="color:var(--acc)">Bugün antrenman günü</div><h3>${esc(w.name)}</h3><div class="small muted">${w.exercises.length} hareket · ~${w.exercises.length * 8} dk · <span class="xp-tag">50+ XP</span></div></div><button class="btn sm gold" data-a="start-workout">Başla</button></div></div>`;
+      : `<div class="card workout-hero mt"><div class="row between"><div class="grow"><div class="label" style="color:var(--acc)">Bugün antrenman günü</div><h3>${esc(w.name)}</h3><div class="small muted">${w.exercises.length} hareket · ~${w.exercises.length * 8} dk · <span class="xp-tag">50+ XP</span></div></div><button class="btn sm gold" data-a="start-workout">Başla</button></div><button class="btn sm ghost block mt" data-a="mw-open">Bugün olmaz, başka güne al</button></div>`;
   }
 
   let focusCard = "";
@@ -3119,8 +3141,9 @@ function renderIbadet() {
 const togBtn = (a, on) => `<button class="tog ${on ? "on" : ""}" data-a="${a}" role="switch" aria-checked="${on}"><i></i></button>`;
 
 /* ---------- Yenilikler (her güncellemeden sonra 1 kez) ---------- */
-const APP_VERSION = "2.36";
+const APP_VERSION = "2.37";
 const CHANGELOG = [
+  { v: "2.37", t: "Antrenman günleri sende", items: ["🗓 Müsait olduğun günleri işaretle, haftada kaç gün istediğini seç; en dengeli günleri uygulama bulur ve programı ona göre böler", "Günleri istediğin an değiştir: sadece bu hafta, gelecek hafta ya da her hafta (Gelişim → Spor)", "<b>Bugün olmaz</b>: antrenmanı başka güne al ya da atla, serin bozulmaz", "🕐 Telefonun saati artık her ekranda ve gündüz temasında okunuyor"] },
   { v: "2.36", t: "Düzenim", items: ["🧹 Bugün'ün altında <b>Düzenim</b>: tekrar eden her işin sıklığını sen seç (her gün, hafta içi, haftada 3/2/1, gün seç) ya da durdur", "Aynı iş iki kez varsa (ör. bir hedef ve bir görev ikisi de kitap okuma) sorar, birini tutarsın; geçmişin korunur", "Günde kaç sabit iş istediğini sen belirlersin; gün dolunca uyarır", "İlk kurulum ve karakter testi artık hiçbir şeyi kendiliğinden her güne koymuyor; her önerinin sıklığını sen seçiyorsun"] },
   { v: "2.35", t: "Spor 3.0", items: ["🏋️ Test yok: 7 kısa soruyla (hedef, geçmiş, kendini nasıl gördüğün, elindeki ekipman, günler, süre, ağrı) program", "Ekipmana göre hareket: sadece vücut ağırlığı, dambıl, Z bar, barfiks barı, sandalye", "🏁 Antrenman sonunda <b>Nasıl geçti?</b> Her hareket için Kolaydı / Tam / Zordu / Yapamadım: ağırlık, tekrar, set ya da zorluk basamağı (duvar şınavı → dizüstü → şınav…) buna göre değişir", "ⓘ Her harekette <b>nasıl yapılır</b>: çalışan kaslar haritası, adımlar, sık hatalar, YouTube videosu", "Eski programın çalışmaya devam eder; Spor → Soruları güncelle ile yenisine geçebilirsin (ağırlıkların korunur)"] },
   { v: "2.34", t: "Tam hatırlamıyorum", items: ["🤷 Bir görevi yaptın ama hangi gün olduğunu hatırlamıyorsan: <b>Bu hafta bir ara / Geçen hafta / Daha önce</b>. XP'si verilir, hiçbir güne ya da seriye yazılmaz", "Özgürlük'te hatırlamadığın günleri tek tek ya da toplu <b>Hatırlamıyorum</b> diye geçebilirsin; hatırlatma durur, kayma sayılmaz"] },
@@ -3168,6 +3191,12 @@ function renderFit() {
     <div class="seg tabs">${tabs.map(([k, l]) => `<button data-a="ftab" data-v="${k}" class="${UI.fitTab === k ? "on" : ""}">${l}</button>`).join("")}</div>
     ${UI.fitTab === "ozgurluk" ? renderFreedom() : UI.fitTab === "uyku" ? renderSleep() : UI.fitTab === "ilac" ? renderMeds() : `<div class="mt">${fitSpor()}</div>`}`;
 }
+function weekStrip() {
+  const k = dkey(), ws = weekStartOf(k), custom = !!S.fitness.weekDays?.[ws];
+  return `<div class="card mt"><div class="row between"><b>Bu haftan</b><button class="btn sm ghost" data-a="train-days">🗓 Günleri değiştir</button></div>
+    <div class="wkstrip">${DAYS.map((l, d) => { const x = addDays(ws, d), t = isTrainingDay(x), dn = sessionOn(x); return `<div class="${x === k ? "now" : ""}"><span class="tiny">${l}</span><i class="${dn ? "dn" : t ? (x < k ? "ms" : "tr") : ""}">${dn ? "✓" : t ? (x < k ? "–" : "💪") : ""}</i></div>`; }).join("")}</div>
+    ${custom ? `<div class="tiny muted">Bu haftaya özel günler. Normal düzenin: ${S.fitness.program.days.map((d) => DAYS[d]).join(", ")}</div>` : ""}</div>`;
+}
 function fitSpor() {
   const fit = S.fitness, p = fit.program;
   if (!p) return `    <div class="card glow center" style="padding:26px 18px">
@@ -3184,7 +3213,9 @@ function fitSpor() {
       <div class="tiny" style="font-weight:800;color:var(--orange)">${done ? "BUGÜN TAMAMLANDI ✓" : isTrainingDay(k) ? "BUGÜN ANTRENMAN GÜNÜ" : "BUGÜN DİNLENME GÜNÜ"}</div>
       <h2 style="margin-top:4px">${done ? "Sıradaki: " : ""}${esc(next.name)}</h2>
       <div class="small muted">${next.exercises.map((e) => exName(e.key, p)).join(" · ")}</div>
-      <button class="btn block mt ${done || !isTrainingDay(k) ? "ghost" : "gold"}" data-a="start-workout">${done ? "Ekstra antrenman yap" : isTrainingDay(k) ? "Antrenmanı başlat 🔥" : "Yine de antrenman yap"}</button></div>`}
+      <button class="btn block mt ${done || !isTrainingDay(k) ? "ghost" : "gold"}" data-a="start-workout">${done ? "Ekstra antrenman yap" : isTrainingDay(k) ? "Antrenmanı başlat 🔥" : "Yine de antrenman yap"}</button>
+      ${!done && isTrainingDay(k) ? `<button class="btn ghost block mt" data-a="mw-open">Bugün olmaz, başka güne al</button>` : ""}</div>`}
+  ${weekStrip()}
   ${runCard()}
   ${daysSince >= 42 ? `<div class="card mt" style="border-color:rgba(34,211,238,.5)"><b>🔄 Programı tazeleme zamanı</b><div class="small muted">Bu program ${Math.floor(daysSince / 7)} haftadır seninle. Soruları yeniden cevaplarsan yeni hareketlerle taze bir program çıkarırım; ağırlıkların korunur.</div><button class="btn sm cyan mt" data-a="fit-setup">Programı yenile</button></div>` : ""}
   <div class="section-title"><h2>Programın</h2><span class="small muted">${LEVEL_NAMES[p.level]} · ${p.days.map((d) => DAYS[d]).join(", ")}</span></div>
@@ -3233,6 +3264,58 @@ function testForm() {
   <div style="height:20px"></div>`;
 }
 
+/* ---------- Antrenman günleri: müsaitlik, haftalık değişiklik ---------- */
+function classHint(d) {
+  const sc = S.school; if (!sc?.courses?.length || (sc.term?.end && dkey() > sc.term.end)) return null;
+  const l = sc.courses.filter((c) => c.attend !== false).flatMap((c) => (c.slots || []).filter((x) => x.d === d)).sort((a, b) => toMinP(a.s) - toMinP(b.s));
+  if (!l.length) return { txt: "Ders yok", h: 0 };
+  const e = l.map((x) => x.e).sort((a, b) => toMinP(b) - toMinP(a))[0];
+  return { txt: `Ders ${l[0].s}–${e}`, h: l.reduce((a, x) => a + (toMinP(x.e) - toMinP(x.s)) / 60, 0) };
+}
+function availRows(sel, act, note = () => "", locked = () => false) {
+  return `<div class="avail">${DAYS_LONG.map((l, d) => { const on = sel.includes(d), n = note(d) || classHint(d)?.txt || ""; return `<button data-a="${act}" data-v="${d}" class="${on ? "on" : ""}" aria-pressed="${on}" ${locked(d) ? "disabled" : ""}><b>${l}</b><span class="tiny muted grow">${n}</span><span class="check">${on ? "✓" : ""}</span></button>`; }).join("")}</div>`;
+}
+// Müsait günlerden, dinlenme aralığı en dengeli ve ders yükü en az olan günleri seç
+function pickTrainDays(avail, n) {
+  const a = [...avail].sort((x, y) => x - y); n = Math.min(n, a.length);
+  if (!n) return [];
+  let best = null, bs = -Infinity;
+  const go = (i, cur) => {
+    if (cur.length === n) {
+      const gaps = cur.map((d, j) => (j ? d - cur[j - 1] : d + 7 - cur[n - 1])), sc = -gaps.reduce((t, g) => t + (g - 7 / n) ** 2, 0) - cur.reduce((t, d) => t + (classHint(d)?.h || 0), 0) * 0.15;
+      if (sc > bs + 1e-9) { bs = sc; best = cur; } return;
+    }
+    for (let j = i; j < a.length; j++) go(j + 1, [...cur, a[j]]);
+  };
+  go(0, []); return best;
+}
+const splitN = (n) => Math.min(5, Math.max(2, n));
+function trainDaysView() {
+  const k = dkey(), sc = F.scope, always = sc === "always", ws = always ? null : addDays(weekStartOf(k), sc === "next" ? 7 : 0);
+  const past = (d) => !always && addDays(ws, d) < k;
+  const note = (d) => { if (always) return ""; const x = addDays(ws, d), dt = fmtShort(x); if (sessionOn(x)) return `${dt} · yapıldı ✓`; if (past(d)) return `${dt} · ${F.days.includes(d) ? "yapılmadı" : "geçti"}`; const h = classHint(d); return `${dt}${x === k ? " · bugün" : ""}${h ? " · " + h.txt : ""}`; };
+  const p = S.fitness.program, n = F.days.length, resplit = always && p.v && S.fitness.profile && n && splitN(n) !== p.workouts.length;
+  return `<div class="row between"><h2>Antrenman günlerin</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <div class="seg grid4" style="grid-template-columns:repeat(3,minmax(0,1fr))">${[["week", "Bu hafta"], ["next", "Gelecek hafta"], ["always", "Her hafta"]].map(([v, l]) => `<button data-a="td-scope" data-v="${v}" class="${sc === v ? "on" : ""}">${l}</button>`).join("")}</div>
+  <p class="small muted">${always ? "Kalıcı düzenin. Bugünden itibaren geçerli olur, geçmiş günlerin değişmez." : "Sadece bu haftayı etkiler; sonraki haftalar normal düzenine döner."}</p>
+  ${availRows(F.days, "td-day", note, past)}
+  ${resplit ? `<button class="starter mt ${F.resplit ? "on" : ""}" data-a="tog" data-k="resplit" style="width:100%;text-align:left"><div class="grow"><b>Programı ${n} güne göre yeniden böl</b><div class="tiny muted">Kapalıysa mevcut ${p.workouts.length} antrenman sırayla devam eder. Ağırlıkların ve seviyen iki durumda da korunur.</div></div><div class="check">${F.resplit ? "✓" : ""}</div></button>` : ""}
+  <button class="btn block mt2" data-a="td-save">Kaydet</button><div style="height:16px"></div>`;
+}
+function moveWorkoutView() {
+  const k = dkey(), opts = [1, 2, 3, 4, 5, 6].map((i) => addDays(k, i)).filter((x) => !isTrainingDay(x)), av = S.fitness.profile?.avail;
+  return `<div class="row between"><h2>Bugün olmuyor mu?</h2><button class="icon-btn" data-a="close-sheet" aria-label="Kapat">✕</button></div>
+  <p class="small muted">Sorun değil. Başka bir güne al; bugünün yüzdesi ve serin etkilenmez.</p>
+  <div class="avail">${opts.map((x) => { const d = wday(x), h = classHint(d), near = isTrainingDay(addDays(x, 1)) || (isTrainingDay(addDays(x, -1)) && addDays(x, -1) !== k); return `<button data-a="mw-to" data-v="${x}"><b>${DAYS_LONG[d]}</b><span class="tiny muted grow">${[fmtShort(x), h?.txt, near ? "antrenmana bitişik" : "", av && !av.includes(d) ? "müsait değil demiştin" : ""].filter(Boolean).join(" · ")}</span><span class="muted">›</span></button>`; }).join("")}</div>
+  <button class="btn ghost block mt2" data-a="mw-skip">Bu antrenmanı atla</button><div style="height:12px"></div>`;
+}
+// Aynı profille yeniden böl; ağırlık, tekrar ve zorluk basamağı korunur
+function resplitProgram(days) {
+  const old = S.fitness.program, np = generateProgram3({ ...S.fitness.profile, days }), was = {}, rung = {};
+  for (const e of old.workouts.flatMap((w) => w.exercises)) { was[e.key] = e; const l = ladderOf(e.key); if (l) rung[l] ||= e; }
+  for (const w of np.workouts) w.exercises = w.exercises.map((e) => { const o = was[e.key] || rung[ladderOf(e.key)]; return o && !w.exercises.some((x) => x !== e && x.key === o.key) ? { ...o } : e; });
+  np.createdAt = old.createdAt; S.fitness.program = np;
+}
 /* ---------- Spor 3.0: kısa sorular, değerlendirme, hareket bilgisi ---------- */
 function setupView() {
   const eqT = (k, l, d) => `<button class="starter ${F.eq[k] ? "on" : ""}" data-a="su-eq" data-v="${k}" style="width:100%;text-align:left"><div class="grow"><b>${l}</b>${d ? `<div class="tiny muted">${d}</div>` : ""}</div><div class="check">${F.eq[k] ? "✓" : ""}</div></button>`;
@@ -3246,7 +3329,11 @@ function setupView() {
   <h3 class="mt2">5 · Elinde ne var?</h3><p class="tiny muted" style="margin:-4px 0 6px">Vücut ağırlığı hareketleri her zaman var. Ne seçersen ona göre hareket seçerim.</p>
   ${eqT("db", "Dambıl")}${eqT("bar", "Z bar / halter", "Ağırlık plakalarıyla")}${eqT("pull", "Barfiks barı", "Kapı barı da olur")}${eqT("chair", "Sağlam sandalye / sehpa", "Dip ve split squat için")}
   ${F.eq.bar ? `<label class="f"><span>Barın boş ağırlığı (bilmiyorsan 7 kalsın)</span>${inp("barW", "number", "7")}</label>` : ""}
-  <h3 class="mt2">6 · Hangi günler? (2-5 gün)</h3>${daysSeg("days", F.days)}
+  <h3 class="mt2">6 · Hangi günler müsaitsin?</h3>
+  <p class="tiny muted" style="margin:-4px 0 6px">Yapabileceğin bütün günleri işaretle. Aralarından dinlenmene ve derslerine en uygun olanları ben seçerim.</p>
+  ${availRows(F.avail, "su-av")}
+  <label class="f"><span>Haftada kaç gün antrenman istersin?</span></label><div class="seg grid4" style="grid-template-columns:repeat(5,minmax(0,1fr))">${[1, 2, 3, 4, 5].map((n) => `<button data-a="seg" data-k="cnt" data-v="${n}" class="${+F.cnt === n ? "on" : ""}">${n}</button>`).join("")}</div>
+  <div class="note mt">${!F.avail.length ? "Önce en az bir müsait gün seç." : `Antrenman günlerin: <b>${pickTrainDays(F.avail, +F.cnt).map((d) => DAYS_LONG[d]).join(", ")}</b>${F.avail.length < +F.cnt ? ` · ${F.avail.length} müsait günün var, o yüzden ${F.avail.length} gün` : ""}. Sonradan istediğin gibi değiştirebilirsin.`}</div>
   <label class="f"><span>Bir antrenmana ne kadar vaktin var?</span>${seg("min", [["20", "20 dk"], ["30", "30 dk"], ["45", "45 dk"], ["60", "60 dk"]], F.min)}</label>
   <h3 class="mt2">7 · Ağrıyan ya da sakat bir yerin var mı?</h3><div class="seg grid4">${Object.entries(INJURY_REGIONS).map(([r, l]) => `<button data-a="su-inj" data-v="${r}" class="${F.inj[r] ? "on" : ""}">${l}</button>`).join("")}</div>
   <p class="tiny muted">Seçtiğin bölgeyi zorlayan hareketleri programa koymam.</p>
@@ -3777,6 +3864,7 @@ const A = {
     if (F.days.length < 2 || F.days.length > 5) return toast("2 ile 5 arasında gün seç");
     if (swTimer) { clearInterval(swTimer.id); swTimer = null; }
     S.fitness.tests.push(t);
+    setSched(F.days);
     S.fitness.program = generateProgram(t, F.goal, F.days, { minutes: S.me?.workoutMin || 45, injuries: S.me?.injuries || {} });
     const isFirst = S.fitness.tests.length === 1;
     grant(isFirst ? 50 : 40, 20, "Test");
@@ -3874,17 +3962,36 @@ const A = {
   "fit-setup": () => {
     const p = S.fitness.program, pr = S.fitness.profile || {};
     F = { goal: pr.goal || p?.goal || "kas", exp: String(pr.exp ?? 1), str: String(pr.str ?? 1), cardio: String(pr.cardio ?? 1), eq: { ...(pr.eq || (p && !p.v ? { db: true, bar: true } : {})) },
-      barW: pr.barW || S.fitness.tests.at(-1)?.barW || 7, days: [...(pr.days || p?.days || [0, 2, 4])], min: String(pr.minutes || p?.minutes || S.me?.workoutMin || 45), inj: { ...(pr.injuries || p?.injuries || S.me?.injuries || {}) } };
+      barW: pr.barW || S.fitness.tests.at(-1)?.barW || 7, avail: [...(pr.avail || pr.days || p?.days || [])], cnt: String(Math.min(5, (pr.days || p?.days || [0, 2, 4]).length)), min: String(pr.minutes || p?.minutes || S.me?.workoutMin || 45), inj: { ...(pr.injuries || p?.injuries || S.me?.injuries || {}) } };
     openSheet(setupView, true);
   },
   "su-eq": (el) => { F.eq[el.dataset.v] = !F.eq[el.dataset.v]; rerenderSheet(); },
+  "su-av": (el) => { const d = +el.dataset.v; F.avail = F.avail.includes(d) ? F.avail.filter((x) => x !== d) : [...F.avail, d]; rerenderSheet(); },
+  "train-days": (el) => { const sc = el.dataset.v || "week"; F = { scope: sc, resplit: true, days: sc === "always" ? [...S.fitness.program.days] : weekTrain(weekStartOf(dkey())) }; openSheet(trainDaysView, true); },
+  "td-scope": (el) => { const v = el.dataset.v, ws = addDays(weekStartOf(dkey()), v === "next" ? 7 : 0); F.scope = v; F.days = v === "always" ? [...S.fitness.program.days] : weekTrain(ws); rerenderSheet(); },
+  "td-day": (el) => { const d = +el.dataset.v; F.days = F.days.includes(d) ? F.days.filter((x) => x !== d) : [...F.days, d]; rerenderSheet(); },
+  "td-save": () => {
+    const p = S.fitness.program, days = [...F.days].sort();
+    if (F.scope === "always") {
+      if (!days.length) return toast("En az bir gün seç");
+      setSched(days);
+      if (F.resplit && p.v && S.fitness.profile && splitN(days.length) !== p.workouts.length && !S.fitness.active) resplitProgram(days);
+      S.fitness.program.days = days; if (S.fitness.profile) { S.fitness.profile.days = days; S.fitness.profile.avail = [...new Set([...(S.fitness.profile.avail || []), ...days])].sort(); }
+    } else { (S.fitness.weekDays ||= {})[addDays(weekStartOf(dkey()), F.scope === "next" ? 7 : 0)] = days; _streak = null; _plan = null; }
+    save(); closeSheet(); render(); toast(`Antrenman günlerin: ${days.map((d) => DAYS[d]).join(", ") || "yok"}`);
+  },
+  "mw-open": () => openSheet(moveWorkoutView),
+  "mw-to": (el) => { setTrain(dkey(), false); setTrain(el.dataset.v, true); save(); closeSheet(); render(); toast(`Antrenman ${DAYS_LONG[wday(el.dataset.v)]} gününe alındı`); },
+  "mw-skip": () => { setTrain(dkey(), false); save(); closeSheet(); render(); toast("Bugünkü antrenman atlandı; sıradaki gün kaldığın yerden"); },
   "su-inj": (el) => { const r = el.dataset.v; if (F.inj[r]) delete F.inj[r]; else F.inj[r] = 1; rerenderSheet(); },
   "su-save": () => {
-    if (F.days.length < 2 || F.days.length > 5) return toast("2 ile 5 arasında gün seç");
-    const pr = { goal: F.goal, exp: +F.exp, str: +F.str, cardio: +F.cardio, eq: { ...F.eq }, barW: +F.barW || 7, days: [...F.days], minutes: +F.min || 45, injuries: { ...F.inj } };
+    if (!F.avail.length) return toast("En az bir müsait gün seç");
+    F.days = pickTrainDays(F.avail, +F.cnt);
+    const pr = { avail: [...F.avail].sort(), goal: F.goal, exp: +F.exp, str: +F.str, cardio: +F.cardio, eq: { ...F.eq }, barW: +F.barW || 7, days: [...F.days], minutes: +F.min || 45, injuries: { ...F.inj } };
     const old = S.fitness.program, first = !S.fitness.profile;
     const p = generateProgram3(pr);
     if (old) { const w = {}; for (const wk of old.workouts) for (const e of wk.exercises) if (e.weight) w[e.key] = e.weight; for (const wk of p.workouts) for (const e of wk.exercises) if (w[e.key]) e.weight = w[e.key]; }
+    setSched(p.days);
     S.fitness.profile = pr; S.fitness.program = p; S.fitness.active = null;
     if (first) grant(30, 15, "Spor profili"); else save();
     openSheet(() => `<div class="center"><div style="font-size:54px">📋</div><h2>Programın hazır!</h2>
